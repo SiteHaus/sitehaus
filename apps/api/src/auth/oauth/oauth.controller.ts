@@ -394,16 +394,6 @@ export class OAuthController {
       // Ensure user is a member of this client (auto-join with default role)
       await this.oauthService.ensureClientMembership(userId, clientId);
 
-      // Merchant clients are invite-only (ensureClientMembership won't
-      // auto-join them): refuse a token for a user with no role there.
-      if (!(await this.authService.hasClientAccess(userId, clientId))) {
-        await this.sessionService.revoke(sessionId);
-        return res.status(HttpStatus.FORBIDDEN).json({
-          error: 'access_denied',
-          error_description: 'Not a member of this client',
-        });
-      }
-
       // Set per-client cookie so this app's session doesn't clobber other apps.
       setRefreshCookie(res, refreshToken, refreshExpiresAt, clientKey);
 

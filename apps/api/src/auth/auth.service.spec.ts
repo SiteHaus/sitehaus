@@ -1,6 +1,6 @@
 import { jest } from '@jest/globals';
 import type { ConfigType } from '@nestjs/config';
-import { ForbiddenException, UnauthorizedException } from '@nestjs/common';
+import { UnauthorizedException } from '@nestjs/common';
 import type { Db } from '@site-haus/db';
 import type { AuditService } from 'src/audit/audit.service';
 import type authConfig from 'src/conf/auth.config';
@@ -68,8 +68,10 @@ function makeService(opts: {
 
   const isGenuineStaff = jest.fn(async () => opts.isGenuineStaff ?? false);
   const permsForUserClient = jest.fn(async () => new Set<string>());
+  const assignDefaultIfAny = jest.fn(async () => undefined);
   const roles = {
     isGenuineStaff,
+    assignDefaultIfAny,
     permsForUserClient,
   } as unknown as RolesService;
 
@@ -142,6 +144,7 @@ function makeService(opts: {
     rotate,
     isGenuineStaff,
     createUserWithPassword,
+    assignDefaultIfAny,
   };
 }
 
@@ -234,24 +237,14 @@ describe('AuthService tenant membership on register/login', () => {
   const LOGIN = { email: 'u@example.test', password: 'pw' };
   const REG = { ...LOGIN, firstName: 'U', lastName: 'Ser' };
 
-  it('refuses login to a merchant client the user has no role in', async () => {
-    const { service, createSession } = makeService({
-      has2fa: false,
-      clientFirstParty: false,
-      hasRole: false,
-    });
-
-    await expect(service.login(LOGIN, CTX)).rejects.toBeInstanceOf(
-      ForbiddenException,
-    );
-    expect(createSession).not.toHaveBeenCalled();
-  });
-
-  it('allows login to a merchant client the user is a member of', async () => {
+  // Storefront customers (camo, nayadnara) log in through the merchant's
+  // client key with no role there — login must keep working; their token
+  // simply carries no permissions.
+  it('allows login to a merchant client without a role', async () => {
     const { service } = makeService({
       has2fa: false,
       clientFirstParty: false,
-      hasRole: true,
+      hasRole: false,
     });
 
     await expect(service.login(LOGIN, CTX)).resolves.toMatchObject({
@@ -259,40 +252,24 @@ describe('AuthService tenant membership on register/login', () => {
     });
   });
 
-  it('allows login to a first-party client without a role', async () => {
-    const { service } = makeService({
+  it('does not auto-grant a merchant client default role on register', async () => {
+    const { service, assignDefaultIfAny } = makeService({
+      has2fa: false,
+      clientFirstParty: false,
+    });
+
+    await service.register(REG, CTX);
+    expect(assignDefaultIfAny).not.toHaveBeenCalled();
+  });
+
+  it('still grants the default role on first-party registration', async () => {
+    const { service, assignDefaultIfAny } = makeService({
       has2fa: false,
       clientFirstParty: true,
-      hasRole: false,
     });
 
-    await expect(service.login(LOGIN, CTX)).resolves.toMatchObject({
-      sessionId: 'session-1',
-    });
-  });
-
-  it('refuses OTP login to a merchant client the user has no role in', async () => {
-    const { service } = makeService({
-      has2fa: false,
-      clientFirstParty: false,
-      hasRole: false,
-    });
-
-    await expect(
-      service.issueTokensForOTP(USER_ID, CTX),
-    ).rejects.toBeInstanceOf(ForbiddenException);
-  });
-
-  it('refuses self-registration through a merchant client key', async () => {
-    const { service, createUserWithPassword } = makeService({
-      has2fa: false,
-      clientFirstParty: false,
-    });
-
-    await expect(service.register(REG, CTX)).rejects.toBeInstanceOf(
-      ForbiddenException,
-    );
-    expect(createUserWithPassword).not.toHaveBeenCalled();
+    await service.register(REG, CTX);
+    expect(assignDefaultIfAny).toHaveBeenCalled();
   });
 });
 

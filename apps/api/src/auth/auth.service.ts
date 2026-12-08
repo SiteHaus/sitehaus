@@ -1,6 +1,5 @@
 import {
   ConflictException,
-  ForbiddenException,
   Inject,
   Injectable,
   UnauthorizedException,
@@ -44,13 +43,6 @@ export class AuthService {
     },
     ctx: { clientId: string; ip?: string; ua?: string },
   ) {
-    // Merchant (non-first-party) clients are invite-only: self-registration
-    // through their key would otherwise mint a tenant-audience token for a
-    // stranger (and, previously, grant the client's default role).
-    if (!(await this.isFirstPartyClient(ctx.clientId))) {
-      throw new ForbiddenException('Registration is not open for this client');
-    }
-
     const passwordHash = await this.crypto.hashPassword(input.password);
     try {
       const user = await this.users.createUserWithPassword({
@@ -60,7 +52,14 @@ export class AuthService {
         passwordHash,
       });
 
-      await this.roles.assignDefaultIfAny(user.id, ctx.clientId, user.id);
+      // Only first-party apps auto-grant their default role. Merchant clients
+      // are invite-only for roles: storefront customers (camo, nayadnara…)
+      // register through the merchant's key but must get no permissions,
+      // otherwise any stranger could self-join a store's team (the seeded
+      // member role carries orders:read / payments:read).
+      if (await this.isFirstPartyClient(ctx.clientId)) {
+        await this.roles.assignDefaultIfAny(user.id, ctx.clientId, user.id);
+      }
 
       await this.audit.log({
         clientId: ctx.clientId,
@@ -100,10 +99,6 @@ export class AuthService {
       input.password,
     );
     if (!ok) throw new UnauthorizedException('Invalid email or password');
-
-    if (!(await this.hasClientAccess(user.id, ctx.clientId))) {
-      throw new ForbiddenException('Not a member of this client');
-    }
 
     // Check if 2FA is enabled
     const has2fa = await this.totp.isEnabled(user.id);
@@ -247,10 +242,6 @@ export class AuthService {
     userId: string,
     ctx: { clientId: string; ip?: string; ua?: string },
   ) {
-    if (!(await this.hasClientAccess(userId, ctx.clientId))) {
-      throw new ForbiddenException('Not a member of this client');
-    }
-
     // F-041: this is a login sink just like password login — must not skip 2FA.
     const has2fa = await this.totp.isEnabled(userId);
     if (has2fa) {
@@ -325,23 +316,6 @@ export class AuthService {
       columns: { firstParty: true },
     });
     return client?.firstParty ?? false;
-  }
-
-  /**
-   * Whether a user may obtain a token whose audience is `clientId`.
-   * First-party apps (dashboard, IAM, commerce admin…) are open to any
-   * SiteHaus account; merchant clients are invite-only, so the user must
-   * already hold a role there. Checks the client's OWN flag, not the
-   * calling app's (x-client-key + x-client-id can target a merchant).
-   */
-  async hasClientAccess(userId: string, clientId: string): Promise<boolean> {
-    if (await this.isFirstPartyClient(clientId)) return true;
-    const role = await this.db.query.userRolesTable.findFirst({
-      where: (t, { and, eq }) =>
-        and(eq(t.userId, userId), eq(t.clientId, clientId)),
-      columns: { roleId: true },
-    });
-    return !!role;
   }
 
   /**
