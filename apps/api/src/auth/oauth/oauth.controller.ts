@@ -219,10 +219,15 @@ export class OAuthController {
       });
     }
 
+    // A bearer token only counts if 2FA is done. This route is @Public, so
+    // MfaGuard skips it; treat an mfa:'pending' token as unauthenticated,
+    // exactly as MfaGuard would reject it on a protected route.
+    const bearerUser = req.user?.mfa === 'pending' ? undefined : req.user;
+
     // Check if user is authenticated — accept any sh_refresh* cookie (per-client or legacy)
     const anyRefreshCookie = findAnyRefreshCookie(req.cookies);
 
-    if (!req.user && !anyRefreshCookie) {
+    if (!bearerUser && !anyRefreshCookie) {
       // User not logged in - redirect to login with oauth params
       const oauthParams = Buffer.from(JSON.stringify(query)).toString(
         'base64url',
@@ -241,8 +246,8 @@ export class OAuthController {
     let refreshSession: Awaited<
       ReturnType<typeof this.sessionService.validateRefreshToken>
     > = null;
-    if (req.user) {
-      userId = req.user.userId;
+    if (bearerUser) {
+      userId = bearerUser.userId;
     } else {
       // Verify refresh token against the database
       const refreshToken = anyRefreshCookie!;
