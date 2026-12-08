@@ -83,6 +83,13 @@ export class TicketsService {
 
     // Scope to client's projects
     if (projectId) {
+      if (!isFirstParty) {
+        // A projectId filter must not reach another client's project.
+        const projectIds = await this.projectIdsForClient(clientId);
+        if (!projectIds.includes(projectId)) {
+          return { tickets: [], nextCursor: undefined };
+        }
+      }
       conditions.push(eq(schema.ticketsTable.projectId, projectId));
     } else if (!isFirstParty) {
       // Client-level scoping: restrict to projects owned by the client

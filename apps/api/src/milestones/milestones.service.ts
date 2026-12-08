@@ -1,5 +1,14 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, asc, eq, ne, isNotNull, schema, type Db } from '@site-haus/db';
+import {
+  and,
+  asc,
+  eq,
+  inArray,
+  ne,
+  isNotNull,
+  schema,
+  type Db,
+} from '@site-haus/db';
 import type {
   CreateMilestoneInput,
   UpdateMilestoneInput,
@@ -163,6 +172,7 @@ export class MilestonesService {
     milestoneId: string,
     data: UpdateMilestoneInput,
     ctx: AuditContext,
+    isFirstParty = false,
   ) {
     const existing = await this.db.query.milestonesTable.findFirst({
       where: eq(schema.milestonesTable.id, milestoneId),
@@ -170,6 +180,15 @@ export class MilestonesService {
     });
 
     if (!existing) return null;
+    if (
+      !(await this.resolveProject(
+        existing.projectId,
+        ctx.clientId,
+        isFirstParty,
+      ))
+    ) {
+      return null;
+    }
 
     const updates: Record<string, unknown> = { updatedAt: new Date() };
     for (const [key, value] of Object.entries(data)) {
@@ -232,13 +251,22 @@ export class MilestonesService {
     return serialise(milestone);
   }
 
-  async delete(milestoneId: string, ctx: AuditContext) {
+  async delete(milestoneId: string, ctx: AuditContext, isFirstParty = false) {
     const existing = await this.db.query.milestonesTable.findFirst({
       where: eq(schema.milestonesTable.id, milestoneId),
       columns: { id: true, projectId: true },
     });
 
     if (!existing) return false;
+    if (
+      !(await this.resolveProject(
+        existing.projectId,
+        ctx.clientId,
+        isFirstParty,
+      ))
+    ) {
+      return false;
+    }
 
     await this.db
       .delete(schema.milestonesTable)
@@ -305,13 +333,28 @@ export class MilestonesService {
     return serialise(updated);
   }
 
-  async reorder(orderedIds: string[], ctx: AuditContext) {
+  async reorder(orderedIds: string[], ctx: AuditContext, isFirstParty = false) {
+    // Non-staff may only touch milestones on their own client's projects.
+    const ownProjects = isFirstParty
+      ? null
+      : this.db
+          .select({ id: schema.projectsTable.id })
+          .from(schema.projectsTable)
+          .where(eq(schema.projectsTable.clientId, ctx.clientId));
+
     await Promise.all(
       orderedIds.map((id, index) =>
         this.db
           .update(schema.milestonesTable)
           .set({ sortOrder: index, updatedAt: new Date() })
-          .where(eq(schema.milestonesTable.id, id)),
+          .where(
+            ownProjects
+              ? and(
+                  eq(schema.milestonesTable.id, id),
+                  inArray(schema.milestonesTable.projectId, ownProjects),
+                )
+              : eq(schema.milestonesTable.id, id),
+          ),
       ),
     );
 
