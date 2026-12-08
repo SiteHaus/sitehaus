@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  ForbiddenException,
   Get,
   HttpCode,
   HttpStatus,
@@ -18,12 +19,13 @@ import { AuthedRequest } from 'src/auth/access/access.guard';
 import { RequirePerms } from 'src/auth/permission/require-perms.decorator';
 import { BusinessProfilesService } from './business-profiles.service';
 
-type Req_ = AuthedRequest & { client?: { id: string } };
+type Req_ = AuthedRequest & { client?: { id: string; firstParty: boolean } };
 
 @Controller('business-profiles')
 export class BusinessProfilesController {
   constructor(private readonly profiles: BusinessProfilesService) {}
 
+  @RequirePerms('profiles:read')
   @Get('me')
   async getMe(@Req() req: Req_) {
     const profile = await this.profiles.getByClientId(req.client!.id);
@@ -33,12 +35,17 @@ export class BusinessProfilesController {
 
   @RequirePerms('profiles:read')
   @Get(':clientId')
-  async getByClient(@Param('clientId') clientId: string) {
+  async getByClient(@Req() req: Req_, @Param('clientId') clientId: string) {
+    // Only staff may read another client's profile.
+    if (!req.client!.firstParty && clientId !== req.client!.id) {
+      throw new ForbiddenException('Insufficient permissions');
+    }
     const profile = await this.profiles.getByClientId(clientId);
     if (!profile) throw new NotFoundException('Business profile not found');
     return { profile };
   }
 
+  @RequirePerms('profiles:manage')
   @Post()
   @HttpCode(HttpStatus.CREATED)
   async create(@Req() req: Req_, @Body() body: unknown) {
@@ -52,6 +59,7 @@ export class BusinessProfilesController {
     return { profile };
   }
 
+  @RequirePerms('profiles:manage')
   @Patch('me')
   async updateMe(@Req() req: Req_, @Body() body: unknown) {
     const parsed = updateBusinessProfileSchema.parse(body);
