@@ -106,11 +106,24 @@ export class OAuthController {
         return res.redirect(`${iamUrl}/login`);
       }
 
+      // The JWT signature alone is not enough: a token whose session was
+      // revoked (logout, password reset, admin revoke) must not be upgraded
+      // into a fresh long-lived session. Same liveness rule as AccessGuard.
+      const source = await this.sessionService.findActive(
+        payload.sid,
+        payload.aud,
+      );
+      if (!source || source.userId !== payload.sub) {
+        const iamUrl = this.config.get<string>('email.appBaseUrl');
+        return res.redirect(`${iamUrl}/login`);
+      }
+
       // Create a new session for this user. createSession internally revokes
       // any existing session for the same user/client/device before inserting,
       // so there is no session leak from the login-time session.
-      // Carry mfaVerifiedAt if the token indicates MFA was completed, so
-      // the /auth/authorize 2FA re-check passes without bouncing to login.
+      // Carry mfaVerifiedAt over from the source session (stamped by
+      // /auth/2fa/verify-login) so the /auth/authorize 2FA re-check passes
+      // without bouncing to login — but never invent it.
       const ssoClient = await this.clientsService.resolveById(payload.aud);
 
       const { refreshToken, refreshExpiresAt } =
@@ -119,9 +132,7 @@ export class OAuthController {
           clientId: payload.aud,
           ip: req.ip,
           ua: req.headers['user-agent'] as string | undefined,
-          // No mfa claim = user completed 2FA (or never had it). Stamp the
-          // new session so /auth/authorize's TOTP re-check passes.
-          mfaVerifiedAt: new Date(),
+          mfaVerifiedAt: source.mfaVerifiedAt,
         });
 
       // Set the per-client cookie so this app's session doesn't clobber others.
@@ -199,24 +210,13 @@ export class OAuthController {
     });
 
     if (!validation.valid) {
-      // If validation failed, try to redirect with error if redirect_uri is valid
-      // Otherwise return 400
-      try {
-        const errorUrl = this.oauthService.buildRedirectUrl(
-          query.redirect_uri,
-          {
-            error: validation.error!,
-            error_description: validation.errorDescription || '',
-            state: query.state || '',
-          },
-        );
-        return res.redirect(errorUrl);
-      } catch {
-        return res.status(HttpStatus.BAD_REQUEST).json({
-          error: validation.error,
-          error_description: validation.errorDescription,
-        });
-      }
+      // Never redirect on a failed validation: the redirect_uri may be the
+      // very thing that failed (unregistered), which would make this an
+      // open redirect.
+      return res.status(HttpStatus.BAD_REQUEST).json({
+        error: validation.error,
+        error_description: validation.errorDescription,
+      });
     }
 
     // Check if user is authenticated — accept any sh_refresh* cookie (per-client or legacy)
@@ -386,15 +386,26 @@ export class OAuthController {
           code: body.code,
           codeVerifier: body.code_verifier,
           clientId,
+          redirectUri: body.redirect_uri,
           ip: req.ip,
           ua: req.headers['user-agent'],
         });
 
-      // Set per-client cookie so this app's session doesn't clobber other apps.
-      setRefreshCookie(res, refreshToken, refreshExpiresAt, clientKey);
-
       // Ensure user is a member of this client (auto-join with default role)
       await this.oauthService.ensureClientMembership(userId, clientId);
+
+      // Merchant clients are invite-only (ensureClientMembership won't
+      // auto-join them): refuse a token for a user with no role there.
+      if (!(await this.authService.hasClientAccess(userId, clientId))) {
+        await this.sessionService.revoke(sessionId);
+        return res.status(HttpStatus.FORBIDDEN).json({
+          error: 'access_denied',
+          error_description: 'Not a member of this client',
+        });
+      }
+
+      // Set per-client cookie so this app's session doesn't clobber other apps.
+      setRefreshCookie(res, refreshToken, refreshExpiresAt, clientKey);
 
       // Check if 2FA is enabled for this user
       const has2fa = await this.totpService.isEnabled(userId);
@@ -440,6 +451,24 @@ export class OAuthController {
   async consent(@Body() body: ConsentBody, @Req() req: AuthedRequest) {
     if (!req.user) {
       throw new UnauthorizedException('User not authenticated');
+    }
+
+    // Same checks as /auth/authorize: the client must exist, redirect_uri
+    // must be one of its registered URIs, and PKCE must be S256. Without
+    // this, consent mints codes (or deny-redirects) to arbitrary URLs.
+    const validation = await this.oauthService.validateAuthorizationRequest({
+      clientId: body.client_id,
+      redirectUri: body.redirect_uri,
+      responseType: 'code',
+      codeChallenge: body.code_challenge,
+      codeChallengeMethod: body.code_challenge_method,
+      scope: body.scope,
+      state: body.state,
+    });
+    if (!validation.valid) {
+      throw new BadRequestException(
+        validation.errorDescription ?? 'Invalid authorization request',
+      );
     }
 
     const scope = body.scope || 'openid profile email';

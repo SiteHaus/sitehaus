@@ -397,6 +397,27 @@ export class SessionService {
     };
   }
 
+  /**
+   * Look up a live (unrevoked, unexpired) session by id for a given client —
+   * the same liveness rule AccessGuard applies to access tokens.
+   */
+  async findActive(
+    sessionId: string,
+    clientId: string,
+  ): Promise<{ userId: string; mfaVerifiedAt: Date | null } | null> {
+    const session = await this.db.query.sessionsTable.findFirst({
+      where: (t, { and: _and, eq: _eq, isNull: _isNull, gt: _gt }) =>
+        _and(
+          _eq(t.id, sessionId),
+          _eq(t.clientId, clientId),
+          _isNull(t.revokedAt),
+          _gt(t.expiresAt, new Date()),
+        ),
+      columns: { userId: true, mfaVerifiedAt: true },
+    });
+    return session ?? null;
+  }
+
   async markMfaVerified(sessionId: string): Promise<void> {
     await this.db
       .update(schema.sessionsTable)
