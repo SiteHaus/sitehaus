@@ -6,12 +6,15 @@ import {
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
-import { and, eq, gt, isNull, schema, type Db } from '@site-haus/db';
+import { and, eq, gt, isNull, schema, sql, type Db } from '@site-haus/db';
 import { normalizeEmail } from '@site-haus/utils/core/helpers';
 import { AuditService } from 'src/audit/audit.service';
 import { CryptoService } from 'src/crypto/crypto.service';
 import { DRIZZLE } from 'src/db/tokens';
 import { UsersService } from 'src/users/users.service';
+
+/** Wrong codes allowed per invite before it is revoked. */
+const MAX_INVITE_ATTEMPTS = 5;
 
 @Injectable()
 export class InvitesService {
@@ -58,7 +61,9 @@ export class InvitesService {
         ),
       );
 
-    const code = this.crypto.generateCode();
+    // Link-only token (the invitee never types it), so use high entropy
+    // rather than a guessable 6-digit code.
+    const code = this.crypto.randomIdOfLength(32);
     const codeHash = this.crypto.sha256b64url(code);
 
     const [invite] = await this.db
@@ -136,13 +141,14 @@ export class InvitesService {
 
     // Find valid invite
     const invite = await this.db.query.invitesTable.findFirst({
-      where: (t, { and: _and, eq: _eq, isNull: _isNull, gt: _gt }) =>
+      where: (t, { and: _and, eq: _eq, isNull: _isNull, gt: _gt, lt: _lt }) =>
         _and(
           _eq(t.clientId, params.clientId),
           _eq(t.email, email),
           _isNull(t.acceptedAt),
           _isNull(t.revokedAt),
           _gt(t.expiresAt, now),
+          _lt(t.failedAttempts, MAX_INVITE_ATTEMPTS),
         ),
       columns: { id: true, codeHash: true },
       with: { inviteRoles: true },
@@ -157,6 +163,7 @@ export class InvitesService {
     const ok = this.crypto.safeEqual(invite.codeHash, submittedHash);
 
     if (!ok) {
+      await this.recordFailedAttempt(invite.id);
       return { valid: false, userExists: false, clientName: '', roles: [] };
     }
 
@@ -203,13 +210,14 @@ export class InvitesService {
     const now = new Date();
 
     const invite = await this.db.query.invitesTable.findFirst({
-      where: (t, { and: _and, eq: _eq, isNull: _isNull, gt: _gt }) =>
+      where: (t, { and: _and, eq: _eq, isNull: _isNull, gt: _gt, lt: _lt }) =>
         _and(
           _eq(t.clientId, params.clientId),
           _eq(t.email, email),
           _isNull(t.acceptedAt),
           _isNull(t.revokedAt),
           _gt(t.expiresAt, now),
+          _lt(t.failedAttempts, MAX_INVITE_ATTEMPTS),
         ),
       columns: {
         id: true,
@@ -223,7 +231,10 @@ export class InvitesService {
     const submittedHash = this.crypto.sha256b64url(params.code);
     const ok = this.crypto.safeEqual(invite.codeHash, submittedHash);
 
-    if (!ok) throw new UnauthorizedException('Invalid or expired invite');
+    if (!ok) {
+      await this.recordFailedAttempt(invite.id);
+      throw new UnauthorizedException('Invalid or expired invite');
+    }
 
     const result = await this.db.transaction(async (tx) => {
       const [updated] = await tx
@@ -339,5 +350,22 @@ export class InvitesService {
     });
 
     return result;
+  }
+
+  /**
+   * Count a wrong code against an invite and revoke it once the limit is
+   * reached, so a code can't be brute-forced within its lifetime.
+   */
+  private async recordFailedAttempt(inviteId: string) {
+    const t = schema.invitesTable;
+    await this.db
+      .update(t)
+      .set({
+        failedAttempts: sql`${t.failedAttempts} + 1`,
+        revokedAt: sql`CASE WHEN ${t.failedAttempts} + 1 >= ${MAX_INVITE_ATTEMPTS} THEN now() ELSE ${t.revokedAt} END`,
+      })
+      .where(
+        and(eq(t.id, inviteId), isNull(t.acceptedAt), isNull(t.revokedAt)),
+      );
   }
 }
