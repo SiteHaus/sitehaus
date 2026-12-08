@@ -30,6 +30,7 @@ import { type ClientInRequest } from 'src/clients/client.guard';
 import emailConfig from 'src/conf/email.config';
 import { CryptoService } from 'src/crypto/crypto.service';
 import { EmailService } from 'src/email/email.service';
+import { SessionService } from 'src/session/session.service';
 import { UsersService } from 'src/users/users.service';
 import { type AuthedRequest } from '../access/access.guard';
 import { clearAllRefreshCookies } from '../cookie/cookies';
@@ -46,6 +47,7 @@ export class AccountController {
     private readonly totp: TotpService,
     private readonly emailSvc: EmailService,
     private readonly audit: AuditService,
+    private readonly sessions: SessionService,
     @Inject(emailConfig.KEY)
     private readonly emailCfg: ConfigType<typeof emailConfig>,
   ) {}
@@ -218,6 +220,11 @@ export class AccountController {
     }
 
     const result = await this.totp.enable(req.user!.userId, secret, code);
+
+    // The user just proved possession of the TOTP secret on this session;
+    // stamp it so /auth/refresh (which refuses MFA-unverified sessions of
+    // 2FA users) keeps working for the session that enabled 2FA.
+    await this.sessions.markMfaVerified(req.user!.sessionId);
 
     await this.audit.log({
       clientId: req.client?.id ?? req.user!.clientId,

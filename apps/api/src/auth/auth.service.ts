@@ -1,5 +1,6 @@
 import {
   ConflictException,
+  ForbiddenException,
   Inject,
   Injectable,
   UnauthorizedException,
@@ -43,6 +44,13 @@ export class AuthService {
     },
     ctx: { clientId: string; ip?: string; ua?: string },
   ) {
+    // Merchant (non-first-party) clients are invite-only: self-registration
+    // through their key would otherwise mint a tenant-audience token for a
+    // stranger (and, previously, grant the client's default role).
+    if (!(await this.isFirstPartyClient(ctx.clientId))) {
+      throw new ForbiddenException('Registration is not open for this client');
+    }
+
     const passwordHash = await this.crypto.hashPassword(input.password);
     try {
       const user = await this.users.createUserWithPassword({
@@ -93,6 +101,10 @@ export class AuthService {
     );
     if (!ok) throw new UnauthorizedException('Invalid email or password');
 
+    if (!(await this.hasClientAccess(user.id, ctx.clientId))) {
+      throw new ForbiddenException('Not a member of this client');
+    }
+
     // Check if 2FA is enabled
     const has2fa = await this.totp.isEnabled(user.id);
     if (has2fa) {
@@ -119,6 +131,24 @@ export class AuthService {
     ip?: string;
     ua?: string;
   }) {
+    // A session created by a password/OTP login for a 2FA user stays
+    // MFA-pending until /auth/2fa/verify-login stamps mfaVerifiedAt. Refusing
+    // to rotate it here stops the refresh cookie from being traded for a
+    // full access token without the TOTP code. (A null lookup — e.g. a token
+    // rotated moments ago — falls through to rotate(), which handles grace
+    // and reuse detection itself.)
+    const current = await this.sessions.validateRefreshToken(
+      ctx.refreshToken,
+      ctx.clientId,
+    );
+    if (
+      current &&
+      !current.mfaVerifiedAt &&
+      (await this.totp.isEnabled(current.userId))
+    ) {
+      throw new UnauthorizedException('MFA verification required');
+    }
+
     const { userId, sessionId, refreshToken, refreshExpiresAt } =
       await this.sessions.rotate({
         refreshToken: ctx.refreshToken,
@@ -217,6 +247,10 @@ export class AuthService {
     userId: string,
     ctx: { clientId: string; ip?: string; ua?: string },
   ) {
+    if (!(await this.hasClientAccess(userId, ctx.clientId))) {
+      throw new ForbiddenException('Not a member of this client');
+    }
+
     // F-041: this is a login sink just like password login — must not skip 2FA.
     const has2fa = await this.totp.isEnabled(userId);
     if (has2fa) {
@@ -285,6 +319,31 @@ export class AuthService {
     };
   }
 
+  private async isFirstPartyClient(clientId: string): Promise<boolean> {
+    const client = await this.db.query.clientsTable.findFirst({
+      where: (t, { eq }) => eq(t.id, clientId),
+      columns: { firstParty: true },
+    });
+    return client?.firstParty ?? false;
+  }
+
+  /**
+   * Whether a user may obtain a token whose audience is `clientId`.
+   * First-party apps (dashboard, IAM, commerce admin…) are open to any
+   * SiteHaus account; merchant clients are invite-only, so the user must
+   * already hold a role there. Checks the client's OWN flag, not the
+   * calling app's (x-client-key + x-client-id can target a merchant).
+   */
+  async hasClientAccess(userId: string, clientId: string): Promise<boolean> {
+    if (await this.isFirstPartyClient(clientId)) return true;
+    const role = await this.db.query.userRolesTable.findFirst({
+      where: (t, { and, eq }) =>
+        and(eq(t.userId, userId), eq(t.clientId, clientId)),
+      columns: { roleId: true },
+    });
+    return !!role;
+  }
+
   /**
    * Introspect an access token for external client SDKs.
    * Returns token validity, user info, session info, and permissions.
@@ -333,6 +392,15 @@ export class AuthService {
       columns: { firstParty: true },
     });
 
+    // `clientIsFirstParty` is consumed downstream (commerce gateway) as
+    // "platform operator" access. The token audience being a first-party
+    // app (e.g. dashboard, commerce admin) says nothing about the user:
+    // every merchant logs in through those apps. Only report true when the
+    // user is also genuine SiteHaus staff — same rule as PermissionGuard.
+    const clientIsFirstParty =
+      (client?.firstParty ?? false) &&
+      (await this.roles.isGenuineStaff(payload.sub));
+
     return {
       active: true,
       user: {
@@ -346,7 +414,7 @@ export class AuthService {
       session: {
         id: session.id,
         clientId: session.clientId,
-        clientIsFirstParty: client?.firstParty ?? false,
+        clientIsFirstParty,
       },
       permissions: [...perms],
       exp: payload.exp,
