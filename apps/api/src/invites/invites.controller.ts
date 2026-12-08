@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Body,
   Controller,
+  ForbiddenException,
   Get,
   HttpCode,
   HttpStatus,
@@ -59,6 +60,30 @@ export class InvitesController {
 
     const parsed = createInviteSchema.parse(body);
 
+    // invites:manage must not be a back door to roles:assign: the inviter
+    // may only hand out permissions they hold themselves in this client.
+    // With no roles on the invite, acceptance falls back to the default role.
+    const defaultRoleId = await this.roles.getDefaultRoleId(req.client.id);
+    const grantedRoleIds = parsed.roleIds?.length
+      ? parsed.roleIds
+      : defaultRoleId
+        ? [defaultRoleId]
+        : [];
+    const granted = await this.roles.permsForRoles(
+      grantedRoleIds,
+      req.client.id,
+    );
+    if (!granted) throw new BadRequestException('Invalid roles for client');
+    const held = await this.roles.permsForUserClient(
+      req.user!.userId,
+      req.client.id,
+    );
+    if ([...granted].some((p) => !held.has(p))) {
+      throw new ForbiddenException(
+        'Cannot invite with permissions you do not hold',
+      );
+    }
+
     const { inviteId, code, expiresAt } = await this.invites.create(
       {
         clientId: req.client.id,
@@ -105,7 +130,8 @@ export class InvitesController {
       expiresAt: expiresAt.toString(),
     });
 
-    return { invite, code };
+    // The code goes only to the invitee's inbox, never back to the inviter.
+    return { invite };
   }
 
   @Public()

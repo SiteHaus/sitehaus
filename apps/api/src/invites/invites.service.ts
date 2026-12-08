@@ -25,6 +25,7 @@ export class InvitesService {
   async list(clientId: string) {
     return await this.db.query.invitesTable.findMany({
       where: (t, { eq: _eq }) => _eq(t.clientId, clientId),
+      columns: { codeHash: false },
       orderBy: (t, { desc: _desc }) => [_desc(t.createdAt)],
     });
   }
