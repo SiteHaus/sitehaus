@@ -22,13 +22,17 @@ import {
 import { AuthedRequest } from 'src/auth/access/access.guard';
 import { RequirePerms } from 'src/auth/permission/require-perms.decorator';
 import { ClientInRequest } from 'src/clients/client.guard';
+import { RolesService } from 'src/roles/roles.service';
 import { CommentsService } from './comments.service';
 
 type Req_ = AuthedRequest & ClientInRequest;
 
 @Controller('comments')
 export class CommentsController {
-  constructor(private readonly comments: CommentsService) {}
+  constructor(
+    private readonly comments: CommentsService,
+    private readonly roles: RolesService,
+  ) {}
 
   @RequirePerms('comments:read')
   @Get()
@@ -120,14 +124,29 @@ export class CommentsController {
     if (!existing) throw new NotFoundException('Comment not found');
     const auditClientId = existing.targetClientId ?? req.client!.id;
 
+    // Non-authors may only delete with comments:manage, and only within
+    // their own tenant (staff: any) — same targetClientId rule as GET/POST.
+    const sameTenant =
+      !!existing.targetClientId &&
+      (req.client!.firstParty || existing.targetClientId === req.client!.id);
+    const canManage =
+      sameTenant &&
+      (
+        await this.roles.permsForUserClient(req.user!.userId, req.client!.id)
+      ).has('comments:manage');
+
     const result = await this.comments.remove(commentId, {
       userId: req.user!.userId,
       clientId: auditClientId,
       isFirstParty: req.client!.firstParty,
+      canManage,
       ip: req.ip,
       ua: req.headers['user-agent'] as string | undefined,
     });
 
     if (!result) throw new NotFoundException('Comment not found');
+    if (typeof result === 'object' && 'error' in result) {
+      throw new ForbiddenException(result.error);
+    }
   }
 }
