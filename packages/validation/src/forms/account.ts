@@ -35,10 +35,15 @@ export const enable2faSchema = z.object({
 });
 
 /**
- * Disable 2FA - requires password confirmation
+ * Disable 2FA - requires password confirmation plus a current TOTP code
+ * (6 digits) or an unused backup code (12 chars)
  */
 export const disable2faSchema = z.object({
   password: z.string().min(1, "Password is required"),
+  code: z
+    .string()
+    .min(6, "Code must be at least 6 characters")
+    .max(12, "Code must be at most 12 characters"),
 });
 
 /**

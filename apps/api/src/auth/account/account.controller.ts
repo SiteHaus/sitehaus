@@ -240,7 +240,8 @@ export class AccountController {
   }
 
   /**
-   * Disable 2FA
+   * Disable 2FA. Requires the password and a current TOTP code (or an
+   * unused backup code), so a stolen password alone can't strip MFA.
    */
   @Post('2fa/disable')
   @HttpCode(HttpStatus.NO_CONTENT)
@@ -248,7 +249,7 @@ export class AccountController {
     @Body() body: unknown,
     @Req() req: AuthedRequest & ClientInRequest,
   ) {
-    const { password } = disable2faSchema.parse(body);
+    const { password, code } = disable2faSchema.parse(body);
 
     const user = await this.users.findById(req.user!.userId);
     if (!user) throw new UnauthorizedException('User not found');
@@ -258,6 +259,12 @@ export class AccountController {
 
     const valid = await this.crypto.verifyPassword(cred.passwordHash, password);
     if (!valid) throw new UnauthorizedException('Invalid password');
+
+    if (!(await this.totp.isEnabled(user.id))) {
+      throw new ConflictException('2FA is not enabled');
+    }
+    const codeOk = await this.totp.verify(user.id, code);
+    if (!codeOk) throw new UnauthorizedException('Invalid verification code');
 
     await this.totp.disable(user.id);
 
