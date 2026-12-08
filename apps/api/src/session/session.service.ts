@@ -203,14 +203,28 @@ export class SessionService {
     });
   }
 
+  /**
+   * Revoke a session. When `ctx` (the acting user) is given, only a session
+   * owned by that user is revoked; returns false if none matched.
+   */
   async revoke(
     sessionId: string,
     ctx?: { clientId: string; userId: string; ip?: string; ua?: string },
-  ) {
-    await this.db
+  ): Promise<boolean> {
+    const updated = await this.db
       .update(schema.sessionsTable)
       .set({ revokedAt: new Date() })
-      .where(eq(schema.sessionsTable.id, sessionId));
+      .where(
+        ctx
+          ? and(
+              eq(schema.sessionsTable.id, sessionId),
+              eq(schema.sessionsTable.userId, ctx.userId),
+            )
+          : eq(schema.sessionsTable.id, sessionId),
+      )
+      .returning({ id: schema.sessionsTable.id });
+
+    if (updated.length === 0) return false;
 
     if (ctx) {
       await this.audit.log({
@@ -223,6 +237,8 @@ export class SessionService {
         ua: ctx.ua,
       });
     }
+
+    return true;
   }
 
   // Remove all sessions EVERYWHERE for a user
