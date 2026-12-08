@@ -20,7 +20,7 @@ export const clientsTable = pgTable(
     key: varchar("key", { length: 64 }).notNull(),
     name: varchar("name", { length: 120 }).notNull(),
     type: clientTypeEnum("type").notNull().default("public"),
-    firstParty: boolean("first_party").notNull().default(true),
+    firstParty: boolean("first_party").notNull().default(false),
     audience: varchar("audience", { length: 128 }).notNull(),
     allowedScopes: text("allowed_scopes").default("openid profile email"),
     requiresConsent: boolean("requires_consent").default(false).notNull(),
