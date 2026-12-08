@@ -68,8 +68,8 @@ services:
     restart: always
     env_file:
       - ./apps/lighthaus-api/.env
-    ports:
-      - "3007:3007"
+    # No published port: reached only via Caddy (lighthaus-api.<domain>),
+    # which terminates TLS. Docker-published ports bypass the host firewall.
     networks:
       - sitehaus-network
     depends_on:

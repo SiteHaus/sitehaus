@@ -3,6 +3,7 @@ import {
   Get,
   HttpCode,
   HttpStatus,
+  NotFoundException,
   Param,
   Post,
   Req,
@@ -47,11 +48,13 @@ export class SessionController {
     @Param('sessionId') sid: string,
     @Req() req: AuthedRequest & { client?: { id: string } },
   ) {
-    await this.sessions.revoke(sid, {
+    // Only the caller's own sessions (the list endpoint shows nothing else).
+    const revoked = await this.sessions.revoke(sid, {
       clientId: req.client!.id,
       userId: req.user!.userId,
       ip: req.ip,
       ua: req.headers['user-agent'] as string | undefined,
     });
+    if (!revoked) throw new NotFoundException('Session not found');
   }
 }

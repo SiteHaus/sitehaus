@@ -290,7 +290,7 @@ export class CommentsService {
     };
   }
 
-  async remove(commentId: string, ctx: AuditContext) {
+  async remove(commentId: string, ctx: AuditContext & { canManage: boolean }) {
     const existing = await this.db.query.commentsTable.findFirst({
       where: eq(schema.commentsTable.id, commentId),
       columns: { id: true, authorId: true, targetType: true, targetId: true },
@@ -298,8 +298,11 @@ export class CommentsService {
 
     if (!existing) return null;
 
-    // Authors can delete their own; employees with manage can delete any
-    // (permission check happens in controller — here we just do the soft delete)
+    // Authors can delete their own; otherwise the caller needs
+    // comments:manage on the comment's tenant (resolved by the controller).
+    if (existing.authorId !== ctx.userId && !ctx.canManage) {
+      return { error: 'You can only delete your own comments' };
+    }
 
     // Soft delete: replace body with "[deleted]"
     await this.db

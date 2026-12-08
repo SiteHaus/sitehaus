@@ -352,7 +352,7 @@ function DisableTotpDialog({
 
   const form = useForm<Disable2faInput>({
     resolver: zodResolver(disable2faSchema),
-    defaultValues: { password: "" },
+    defaultValues: { password: "", code: "" },
   });
 
   const onSubmit = async (values: Disable2faInput) => {
@@ -382,8 +382,8 @@ function DisableTotpDialog({
         <DialogHeader>
           <DialogTitle>Disable Two-Factor Authentication</DialogTitle>
           <DialogDescription>
-            Enter your password to disable two-factor authentication. This will make your account
-            less secure.
+            Enter your password and a code from your authenticator app (or a backup code) to disable
+            two-factor authentication. This will make your account less secure.
           </DialogDescription>
         </DialogHeader>
         <Form {...form}>
@@ -393,6 +393,25 @@ function DisableTotpDialog({
               name="password"
               label="Password"
               placeholder="Enter your password"
+            />
+            <FormField
+              control={form.control}
+              name="code"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Authentication Code</FormLabel>
+                  <FormControl>
+                    <Input
+                      placeholder="000000 or backup code"
+                      autoComplete="one-time-code"
+                      maxLength={12}
+                      {...field}
+                      className="text-center text-lg tracking-widest"
+                    />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
             />
             <DialogFooter>
               <Button type="button" variant="outline" onClick={handleClose}>

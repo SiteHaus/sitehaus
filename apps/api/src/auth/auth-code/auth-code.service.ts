@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, eq, isNull, lt, schema, type Db } from '@site-haus/db';
+import { and, eq, gt, isNull, lt, schema, type Db } from '@site-haus/db';
 import { randomBytes } from 'crypto';
 import { CryptoService } from 'src/crypto/crypto.service';
 import { DRIZZLE } from 'src/db/tokens';
@@ -123,6 +123,7 @@ export class AuthCodeService {
       code: string;
       codeVerifier: string;
       clientId: string;
+      redirectUri: string;
       ip?: string;
       ua?: string;
     },
@@ -139,19 +140,20 @@ export class AuthCodeService {
     // Hash the provided code (SHA256)
     const codeHash = this.crypto.sha256b64url(params.code);
 
-    // Find and update the auth code
-    const authCodes = await dbInstance
-      .select()
-      .from(schema.authCodesTable)
+    // Atomically claim the code: only one concurrent caller can flip
+    // consumed_at from NULL, and expired codes never match. A failed
+    // client/redirect/PKCE check below still burns the code (single use).
+    const [authCode] = await dbInstance
+      .update(schema.authCodesTable)
+      .set({ consumedAt: new Date() })
       .where(
         and(
           eq(schema.authCodesTable.codeHash, codeHash),
           isNull(schema.authCodesTable.consumedAt),
+          gt(schema.authCodesTable.expiresAt, new Date()),
         ),
       )
-      .limit(1);
-
-    const authCode = authCodes[0];
+      .returning();
 
     if (!authCode || !authCode.userId) {
       throw new Error('Invalid authorization code');
@@ -160,6 +162,11 @@ export class AuthCodeService {
     // Validate client ID matches the one the code was issued for
     if (authCode.clientId !== params.clientId) {
       throw new Error('Client ID mismatch');
+    }
+
+    // Validate redirect_uri matches the one the code was issued for
+    if (authCode.redirectUri !== params.redirectUri) {
+      throw new Error('Redirect URI mismatch');
     }
 
     // Validate PKCE: SHA256(code_verifier) should equal stored code_challenge
@@ -177,13 +184,10 @@ export class AuthCodeService {
       ua: params.ua,
     });
 
-    // Mark code as consumed and link to session
+    // Link the consumed code to its session
     await dbInstance
       .update(schema.authCodesTable)
-      .set({
-        consumedAt: new Date(),
-        sessionId: session.sessionId,
-      })
+      .set({ sessionId: session.sessionId })
       .where(eq(schema.authCodesTable.id, authCode.id));
 
     return {

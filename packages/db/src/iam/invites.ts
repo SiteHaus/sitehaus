@@ -1,5 +1,13 @@
 import { sql } from "drizzle-orm";
-import { index, pgTable, timestamp, uniqueIndex, uuid, varchar } from "drizzle-orm/pg-core";
+import {
+  index,
+  integer,
+  pgTable,
+  timestamp,
+  uniqueIndex,
+  uuid,
+  varchar,
+} from "drizzle-orm/pg-core";
 import { clientsTable } from "./clients.js";
 import { usersTable } from "./users.js";
 
@@ -12,6 +20,8 @@ export const invitesTable = pgTable(
       .references(() => clientsTable.id, { onDelete: "cascade" }),
     email: varchar("email", { length: 256 }).notNull(),
     codeHash: varchar("code_hash", { length: 128 }).notNull(),
+    // Wrong codes submitted for this invite; it is revoked once this hits the limit.
+    failedAttempts: integer("failed_attempts").notNull().default(0),
     invitedBy: uuid("invited_by").references(() => usersTable.id, {
       onDelete: "set null",
     }),

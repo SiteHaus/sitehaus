@@ -30,6 +30,7 @@ import { type ClientInRequest } from 'src/clients/client.guard';
 import emailConfig from 'src/conf/email.config';
 import { CryptoService } from 'src/crypto/crypto.service';
 import { EmailService } from 'src/email/email.service';
+import { SessionService } from 'src/session/session.service';
 import { UsersService } from 'src/users/users.service';
 import { type AuthedRequest } from '../access/access.guard';
 import { clearAllRefreshCookies } from '../cookie/cookies';
@@ -46,6 +47,7 @@ export class AccountController {
     private readonly totp: TotpService,
     private readonly emailSvc: EmailService,
     private readonly audit: AuditService,
+    private readonly sessions: SessionService,
     @Inject(emailConfig.KEY)
     private readonly emailCfg: ConfigType<typeof emailConfig>,
   ) {}
@@ -219,6 +221,11 @@ export class AccountController {
 
     const result = await this.totp.enable(req.user!.userId, secret, code);
 
+    // The user just proved possession of the TOTP secret on this session;
+    // stamp it so /auth/refresh (which refuses MFA-unverified sessions of
+    // 2FA users) keeps working for the session that enabled 2FA.
+    await this.sessions.markMfaVerified(req.user!.sessionId);
+
     await this.audit.log({
       clientId: req.client?.id ?? req.user!.clientId,
       userId: req.user!.userId,
@@ -233,7 +240,8 @@ export class AccountController {
   }
 
   /**
-   * Disable 2FA
+   * Disable 2FA. Requires the password and a current TOTP code (or an
+   * unused backup code), so a stolen password alone can't strip MFA.
    */
   @Post('2fa/disable')
   @HttpCode(HttpStatus.NO_CONTENT)
@@ -241,7 +249,7 @@ export class AccountController {
     @Body() body: unknown,
     @Req() req: AuthedRequest & ClientInRequest,
   ) {
-    const { password } = disable2faSchema.parse(body);
+    const { password, code } = disable2faSchema.parse(body);
 
     const user = await this.users.findById(req.user!.userId);
     if (!user) throw new UnauthorizedException('User not found');
@@ -251,6 +259,12 @@ export class AccountController {
 
     const valid = await this.crypto.verifyPassword(cred.passwordHash, password);
     if (!valid) throw new UnauthorizedException('Invalid password');
+
+    if (!(await this.totp.isEnabled(user.id))) {
+      throw new ConflictException('2FA is not enabled');
+    }
+    const codeOk = await this.totp.verify(user.id, code);
+    if (!codeOk) throw new UnauthorizedException('Invalid verification code');
 
     await this.totp.disable(user.id);
 

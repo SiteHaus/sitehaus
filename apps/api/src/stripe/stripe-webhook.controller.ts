@@ -6,6 +6,7 @@ import {
   Logger,
   Post,
   Req,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { Request } from 'express';
 import { Public } from 'src/public.decorator';
@@ -25,6 +26,10 @@ export class StripeWebhookController {
   @Post('webhook')
   @HttpCode(HttpStatus.OK)
   async handleWebhook(@Req() req: Request & { rawBody?: Buffer }) {
+    if (!this.stripe.webhookConfigured) {
+      throw new ServiceUnavailableException('Stripe webhook not configured');
+    }
+
     const signature = req.headers['stripe-signature'];
     if (!signature || typeof signature !== 'string') {
       throw new BadRequestException('Missing stripe-signature header');

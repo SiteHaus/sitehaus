@@ -348,7 +348,7 @@ export const accountRouter = c.router({
     body: disable2faSchema,
     responses: {
       204: z.void(),
-      401: apiErrorHttp, // Wrong password
+      401: apiErrorHttp, // Wrong password or 2FA/backup code
       409: apiErrorHttp, // Not enabled
       500: apiErrorServer,
     },

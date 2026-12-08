@@ -80,6 +80,29 @@ export class RolesService {
   }
 
   /**
+   * Union of the permissions carried by `roleIds`, or null if any of them is
+   * not a role of `clientId`.
+   */
+  async permsForRoles(
+    roleIds: string[],
+    clientId: string,
+  ): Promise<Set<string> | null> {
+    if (!roleIds.length) return new Set();
+    const roles = await this.db.query.rolesTable.findMany({
+      where: (t, { and: _and, eq: _eq, inArray: _in }) =>
+        _and(_eq(t.clientId, clientId), _in(t.id, roleIds)),
+      columns: { id: true },
+    });
+    if (roles.length !== new Set(roleIds).size) return null;
+
+    const rps = await this.db.query.rolePermissionsTable.findMany({
+      where: (t, { inArray: _in }) => _in(t.roleId, roleIds),
+      columns: { perm: true },
+    });
+    return new Set(rps.map((rp) => rp.perm));
+  }
+
+  /**
    * True only if this specific user holds an admin role on a genuine
    * first-party (SiteHaus-internal) client — not merely "was this request
    * routed through an app whose own client-key is first-party." A

@@ -10,7 +10,6 @@ overrides:
   js-yaml@<3.14.2: '>=3.14.2'
   js-yaml@>=4.0.0 <4.1.1: '>=4.1.1'
   jws@<3.2.3: '>=3.2.3'
-  next@>=15.0.0 <=15.4.4: '>=15.4.5'
-  next@>=15.0.0-canary.0 <15.4.7: '>=15.4.7'
-  next@>=15.4.0-canary.0 <15.4.8: '>=15.4.8'
-  next@>=16.0.0-beta.0 <16.0.9: '>=16.0.9'
+  # Pinned: the old range overrides chained (^15 -> '>=15.4.5' -> 16.0.7) and
+  # skipped the 16.0.9+ security fix. All apps already ran on 16.0.x.
+  next: 16.0.11

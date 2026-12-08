@@ -288,9 +288,12 @@ of the thing it monitors.
 
 Added to `docker-compose.{staging,prod}.yml` as service `lighthaus-api`
 (`ghcr.io/sitehaus/sitehaus-lighthaus-api:{staging,latest}`), on
-`sitehaus-network`, `depends_on` postgres + redis (healthy), `ports: 3007:3007`
-(direct — the heartbeat ingest is reached at `http://<vps>:3007/heartbeat`,
-not through Caddy). Env from `apps/lighthaus-api/.env`. The image is built by the
+`sitehaus-network`, `depends_on` postgres + redis (healthy). It publishes **no
+host port**: everything, including the heartbeat ingest, is reached through Caddy
+at `https://lighthaus-api.sitehaus.dev/heartbeat` (staging:
+`https://lighthaus-api.staging.sitehaus.dev/heartbeat`). Publishing `3007` would
+expose it over plain HTTP and bypass the host firewall (Docker's iptables rules
+skip ufw). Env from `apps/lighthaus-api/.env`. The image is built by the
 CD matrix like `api` (no `NEXT_PUBLIC_*` build-args).
 
 **JWT must match `apps/api`** — lighthaus-api validates IAM-minted access tokens
@@ -332,7 +335,7 @@ survives a full platform outage. Setup lives in
 ### Cross-repo follow-up
 
 The commerce `worker` should POST `{ service: "commerce-worker" }` to
-`http://<vps>:3007/heartbeat` on a schedule (bearer `HEARTBEAT_SECRET`) so a
+`https://lighthaus-api.sitehaus.dev/heartbeat` on a schedule (bearer `HEARTBEAT_SECRET`) so a
 worker outage trips the deadman. Tracked in `sitehaus-commerce`.
 
 ## See also

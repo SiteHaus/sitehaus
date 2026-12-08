@@ -1,10 +1,11 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { type ConfigType } from '@nestjs/config';
 import Stripe from 'stripe';
 import stripeConfig from 'src/conf/stripe.config';
 
 @Injectable()
 export class StripeService {
+  private readonly logger = new Logger(StripeService.name);
   readonly client: Stripe;
   readonly dashboardUrl: string;
   private readonly webhookSecret: string;
@@ -18,9 +19,23 @@ export class StripeService {
     });
     this.webhookSecret = config.webhookSecret;
     this.dashboardUrl = config.dashboardUrl;
+    if (!this.webhookConfigured) {
+      this.logger.warn(
+        'STRIPE_WEBHOOK_SECRET is not set: /stripe/webhook will reject every request',
+      );
+    }
+  }
+
+  /** False when no webhook signing secret is configured (fail closed). */
+  get webhookConfigured(): boolean {
+    return this.webhookSecret.length > 0;
   }
 
   constructEvent(payload: Buffer, signature: string): Stripe.Event {
+    // Never verify against an empty secret: anyone could compute that HMAC.
+    if (!this.webhookConfigured) {
+      throw new Error('Stripe webhook secret is not configured');
+    }
     return this.client.webhooks.constructEvent(
       payload,
       signature,

@@ -1,0 +1,1 @@
+ALTER TABLE "clients" ALTER COLUMN "first_party" SET DEFAULT false;

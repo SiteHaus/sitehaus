@@ -52,7 +52,14 @@ export class AuthService {
         passwordHash,
       });
 
-      await this.roles.assignDefaultIfAny(user.id, ctx.clientId, user.id);
+      // Only first-party apps auto-grant their default role. Merchant clients
+      // are invite-only for roles: storefront customers (camo, nayadnara…)
+      // register through the merchant's key but must get no permissions,
+      // otherwise any stranger could self-join a store's team (the seeded
+      // member role carries orders:read / payments:read).
+      if (await this.isFirstPartyClient(ctx.clientId)) {
+        await this.roles.assignDefaultIfAny(user.id, ctx.clientId, user.id);
+      }
 
       await this.audit.log({
         clientId: ctx.clientId,
@@ -119,6 +126,24 @@ export class AuthService {
     ip?: string;
     ua?: string;
   }) {
+    // A session created by a password/OTP login for a 2FA user stays
+    // MFA-pending until /auth/2fa/verify-login stamps mfaVerifiedAt. Refusing
+    // to rotate it here stops the refresh cookie from being traded for a
+    // full access token without the TOTP code. (A null lookup — e.g. a token
+    // rotated moments ago — falls through to rotate(), which handles grace
+    // and reuse detection itself.)
+    const current = await this.sessions.validateRefreshToken(
+      ctx.refreshToken,
+      ctx.clientId,
+    );
+    if (
+      current &&
+      !current.mfaVerifiedAt &&
+      (await this.totp.isEnabled(current.userId))
+    ) {
+      throw new UnauthorizedException('MFA verification required');
+    }
+
     const { userId, sessionId, refreshToken, refreshExpiresAt } =
       await this.sessions.rotate({
         refreshToken: ctx.refreshToken,
@@ -285,6 +310,14 @@ export class AuthService {
     };
   }
 
+  private async isFirstPartyClient(clientId: string): Promise<boolean> {
+    const client = await this.db.query.clientsTable.findFirst({
+      where: (t, { eq }) => eq(t.id, clientId),
+      columns: { firstParty: true },
+    });
+    return client?.firstParty ?? false;
+  }
+
   /**
    * Introspect an access token for external client SDKs.
    * Returns token validity, user info, session info, and permissions.
@@ -333,6 +366,15 @@ export class AuthService {
       columns: { firstParty: true },
     });
 
+    // `clientIsFirstParty` is consumed downstream (commerce gateway) as
+    // "platform operator" access. The token audience being a first-party
+    // app (e.g. dashboard, commerce admin) says nothing about the user:
+    // every merchant logs in through those apps. Only report true when the
+    // user is also genuine SiteHaus staff — same rule as PermissionGuard.
+    const clientIsFirstParty =
+      (client?.firstParty ?? false) &&
+      (await this.roles.isGenuineStaff(payload.sub));
+
     return {
       active: true,
       user: {
@@ -346,7 +388,7 @@ export class AuthService {
       session: {
         id: session.id,
         clientId: session.clientId,
-        clientIsFirstParty: client?.firstParty ?? false,
+        clientIsFirstParty,
       },
       permissions: [...perms],
       exp: payload.exp,

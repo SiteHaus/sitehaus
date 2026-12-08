@@ -156,3 +156,42 @@ describe('SessionService.rotate', () => {
     expect(getLastTx().update).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('SessionService.revoke — owner scoping', () => {
+  function makeRevokeService(matchedRows: unknown[]) {
+    const returning = jest.fn().mockResolvedValue(matchedRows);
+    const where = jest.fn().mockReturnValue({ returning });
+    const set = jest.fn().mockReturnValue({ where });
+    const update = jest.fn().mockReturnValue({ set });
+    const audit = { log: jest.fn().mockResolvedValue(undefined) };
+
+    const service = new SessionService(
+      { update } as unknown as Db,
+      {} as unknown as CryptoService,
+      {} as unknown as DevicesService,
+      audit as unknown as AuditService,
+      {} as unknown as ConfigType<typeof authConfig>,
+    );
+    return { service, audit, where };
+  }
+
+  const ACTOR = { clientId: CLIENT_ID, userId: USER_ID };
+
+  it("returns false and writes no audit entry when the session is not the caller's", async () => {
+    const { service, audit } = makeRevokeService([]);
+
+    await expect(service.revoke('someone-elses-session', ACTOR)).resolves.toBe(
+      false,
+    );
+    expect(audit.log).not.toHaveBeenCalled();
+  });
+
+  it("revokes and audits the caller's own session", async () => {
+    const { service, audit } = makeRevokeService([{ id: 'own-session' }]);
+
+    await expect(service.revoke('own-session', ACTOR)).resolves.toBe(true);
+    expect(audit.log).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'session.revoked', userId: USER_ID }),
+    );
+  });
+});

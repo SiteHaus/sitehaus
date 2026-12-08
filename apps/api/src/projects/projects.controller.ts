@@ -54,6 +54,9 @@ export class ProjectsController {
   @HttpCode(HttpStatus.CREATED)
   async create(@Req() req: Req_, @Body() body: unknown) {
     const parsed = createProjectSchema.parse(body);
+    // Only staff may create a project for another client; everyone else
+    // creates into the client they're acting in.
+    if (!req.client!.firstParty) parsed.clientId = req.client!.id;
     const project = await this.projects.create(parsed, {
       userId: req.user!.userId,
       clientId: req.client!.id,

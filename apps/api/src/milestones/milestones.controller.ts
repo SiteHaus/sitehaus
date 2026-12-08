@@ -87,12 +87,16 @@ export class MilestonesController {
   @HttpCode(HttpStatus.NO_CONTENT)
   async reorder(@Req() req: Req_, @Body() body: unknown) {
     const { orderedIds } = reorderMilestonesSchema.parse(body);
-    await this.milestones.reorder(orderedIds, {
-      userId: req.user!.userId,
-      clientId: req.client!.id,
-      ip: req.ip,
-      ua: req.headers['user-agent'] as string | undefined,
-    });
+    await this.milestones.reorder(
+      orderedIds,
+      {
+        userId: req.user!.userId,
+        clientId: req.client!.id,
+        ip: req.ip,
+        ua: req.headers['user-agent'] as string | undefined,
+      },
+      req.client!.firstParty,
+    );
   }
 
   @RequirePerms('projects:manage')
@@ -103,12 +107,17 @@ export class MilestonesController {
     @Body() body: unknown,
   ) {
     const parsed = updateMilestoneSchema.parse(body);
-    const result = await this.milestones.update(milestoneId, parsed, {
-      userId: req.user!.userId,
-      clientId: req.client!.id,
-      ip: req.ip,
-      ua: req.headers['user-agent'] as string | undefined,
-    });
+    const result = await this.milestones.update(
+      milestoneId,
+      parsed,
+      {
+        userId: req.user!.userId,
+        clientId: req.client!.id,
+        ip: req.ip,
+        ua: req.headers['user-agent'] as string | undefined,
+      },
+      req.client!.firstParty,
+    );
     if (!result) throw new NotFoundException('Milestone not found');
     return { milestone: result };
   }
@@ -117,12 +126,16 @@ export class MilestonesController {
   @Delete('milestones/:milestoneId')
   @HttpCode(HttpStatus.NO_CONTENT)
   async delete(@Req() req: Req_, @Param('milestoneId') milestoneId: string) {
-    const deleted = await this.milestones.delete(milestoneId, {
-      userId: req.user!.userId,
-      clientId: req.client!.id,
-      ip: req.ip,
-      ua: req.headers['user-agent'] as string | undefined,
-    });
+    const deleted = await this.milestones.delete(
+      milestoneId,
+      {
+        userId: req.user!.userId,
+        clientId: req.client!.id,
+        ip: req.ip,
+        ua: req.headers['user-agent'] as string | undefined,
+      },
+      req.client!.firstParty,
+    );
     if (!deleted) throw new NotFoundException('Milestone not found');
   }
 

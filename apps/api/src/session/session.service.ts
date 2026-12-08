@@ -203,14 +203,28 @@ export class SessionService {
     });
   }
 
+  /**
+   * Revoke a session. When `ctx` (the acting user) is given, only a session
+   * owned by that user is revoked; returns false if none matched.
+   */
   async revoke(
     sessionId: string,
     ctx?: { clientId: string; userId: string; ip?: string; ua?: string },
-  ) {
-    await this.db
+  ): Promise<boolean> {
+    const updated = await this.db
       .update(schema.sessionsTable)
       .set({ revokedAt: new Date() })
-      .where(eq(schema.sessionsTable.id, sessionId));
+      .where(
+        ctx
+          ? and(
+              eq(schema.sessionsTable.id, sessionId),
+              eq(schema.sessionsTable.userId, ctx.userId),
+            )
+          : eq(schema.sessionsTable.id, sessionId),
+      )
+      .returning({ id: schema.sessionsTable.id });
+
+    if (updated.length === 0) return false;
 
     if (ctx) {
       await this.audit.log({
@@ -223,6 +237,8 @@ export class SessionService {
         ua: ctx.ua,
       });
     }
+
+    return true;
   }
 
   // Remove all sessions EVERYWHERE for a user
@@ -395,6 +411,27 @@ export class SessionService {
       clientId: session.clientId,
       mfaVerifiedAt: session.mfaVerifiedAt,
     };
+  }
+
+  /**
+   * Look up a live (unrevoked, unexpired) session by id for a given client —
+   * the same liveness rule AccessGuard applies to access tokens.
+   */
+  async findActive(
+    sessionId: string,
+    clientId: string,
+  ): Promise<{ userId: string; mfaVerifiedAt: Date | null } | null> {
+    const session = await this.db.query.sessionsTable.findFirst({
+      where: (t, { and: _and, eq: _eq, isNull: _isNull, gt: _gt }) =>
+        _and(
+          _eq(t.id, sessionId),
+          _eq(t.clientId, clientId),
+          _isNull(t.revokedAt),
+          _gt(t.expiresAt, new Date()),
+        ),
+      columns: { userId: true, mfaVerifiedAt: true },
+    });
+    return session ?? null;
   }
 
   async markMfaVerified(sessionId: string): Promise<void> {
