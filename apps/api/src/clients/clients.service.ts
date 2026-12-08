@@ -6,7 +6,7 @@ import {
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
-import { eq, schema, type Db } from '@site-haus/db';
+import { and, eq, schema, type Db } from '@site-haus/db';
 import { DEFAULT_ROLE_PERMS } from '@site-haus/validation/core/perms';
 import {
   type CreateClientInput,
@@ -248,9 +248,15 @@ export class ClientsService {
     data: UpdateClientInput,
     ctx?: { userId?: string; ip?: string; ua?: string },
   ) {
+    // Build the update explicitly: key, type, audience, firstParty and
+    // hidden are immutable through this path.
     const [updated] = await this.db
       .update(schema.clientsTable)
-      .set(data)
+      .set({
+        name: data.name,
+        allowedScopes: data.allowedScopes,
+        requiresConsent: data.requiresConsent,
+      })
       .where(eq(schema.clientsTable.id, id))
       .returning();
 
@@ -323,18 +329,19 @@ export class ClientsService {
     uriId: string,
     ctx?: { userId?: string; ip?: string; ua?: string },
   ) {
+    // Scope the delete to the caller's client so another client's URI is
+    // never removed.
     const [deleted] = await this.db
       .delete(schema.clientRedirectUrisTable)
-      .where(eq(schema.clientRedirectUrisTable.id, uriId))
+      .where(
+        and(
+          eq(schema.clientRedirectUrisTable.id, uriId),
+          eq(schema.clientRedirectUrisTable.clientId, clientId),
+        ),
+      )
       .returning();
 
     if (!deleted) throw new NotFoundException('Redirect URI not found');
-
-    // Verify it belonged to the right client
-    if (deleted.clientId !== clientId) {
-      // This shouldn't happen due to the query, but just in case
-      throw new NotFoundException('Redirect URI not found');
-    }
 
     await this.audit.log({
       clientId,

@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   HttpCode,
   HttpStatus,
@@ -15,9 +16,9 @@ import { type ClientMember, type MeClient } from '@site-haus/contracts';
 import { and, eq, schema, inArray, type Db } from '@site-haus/db';
 import { ADMIN_PERMISSIONS } from '@site-haus/validation/core/perms';
 import {
-  type AddRedirectUriInput,
+  addRedirectUriSchema,
   createClientSchema,
-  type UpdateClientInput,
+  updateClientSchema,
 } from '@site-haus/validation/forms/client';
 import { type AuthedRequest } from 'src/auth/access/access.guard';
 import { RequirePerms } from 'src/auth/permission/require-perms.decorator';
@@ -35,8 +36,17 @@ export class ClientsController {
   @RequirePerms('clients:manage')
   @Post()
   @HttpCode(HttpStatus.CREATED)
-  async create(@Req() req: AuthedRequest, @Body() body: unknown) {
+  async create(
+    @Req() req: AuthedRequest & ClientInRequest,
+    @Body() body: unknown,
+  ) {
     const parsed = createClientSchema.parse(body);
+    // Being admin of a first-party client is what makes someone "staff"
+    // (RolesService.isGenuineStaff), and the creator is made admin of the
+    // new client — so only genuine staff may create first-party clients.
+    // req.client.firstParty has already been narrowed to genuine staff by
+    // PermissionGuard.
+    if (!req.client.firstParty) parsed.firstParty = false;
     const client = await this.clientsService.create(parsed, {
       userId: req.user!.userId,
       ip: req.ip,
@@ -116,7 +126,10 @@ export class ClientsController {
 
   @RequirePerms('members:read')
   @Get('first-party')
-  async listFirstParty() {
+  async listFirstParty(@Req() req: ClientInRequest) {
+    // SiteHaus staff directory — staff only, not any tenant admin.
+    if (!req.client.firstParty) throw new ForbiddenException('Staff only');
+
     const firstPartyClients = await this.clientsService.getFirstPartyClients();
     const clientIds = firstPartyClients.map((c) => c.id);
 
@@ -274,9 +287,12 @@ export class ClientsController {
   @Patch('current')
   async updateCurrent(
     @Req() req: AuthedRequest & ClientInRequest,
-    @Body() body: UpdateClientInput,
+    @Body() body: unknown,
   ) {
-    const client = await this.clientsService.update(req.client.id, body, {
+    // Only name / allowedScopes / requiresConsent are updatable; zod strips
+    // everything else (firstParty, key, audience, hidden, type, id…).
+    const parsed = updateClientSchema.parse(body);
+    const client = await this.clientsService.update(req.client.id, parsed, {
       userId: req.user?.userId,
       ip: req.ip,
       ua: req.headers['user-agent'] as string | undefined,
@@ -319,11 +335,12 @@ export class ClientsController {
   @Post('current/redirect-uris')
   async addRedirectUri(
     @Req() req: AuthedRequest & ClientInRequest,
-    @Body() body: AddRedirectUriInput,
+    @Body() body: unknown,
   ) {
+    const parsed = addRedirectUriSchema.parse(body);
     const uri = await this.clientsService.addRedirectUri(
       req.client.id,
-      body.uri,
+      parsed.uri,
       {
         userId: req.user?.userId,
         ip: req.ip,
