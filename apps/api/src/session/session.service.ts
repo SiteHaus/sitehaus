@@ -119,7 +119,7 @@ export class SessionService {
     const hash = this.crypto.sha256b64url(input.refreshToken);
     this.pruneRotationCache();
 
-    return this.db.transaction(async (tx) => {
+    const result = await this.db.transaction(async (tx) => {
       // Atomically claim the session: the WHERE clause only matches while it's
       // still active, so at most one of any concurrent callers using the same
       // token can win this update. A racing duplicate gets 0 rows back rather
@@ -164,17 +164,14 @@ export class SessionService {
             ),
         });
 
-        // Revoke all sessions if user attempts this!
-        if (reused) {
-          await this.revokeAllForUserClientInTx(
-            tx,
-            reused.userId,
-            reused.clientId,
-          );
-          throw new UnauthorizedException('Invalid refresh');
-        }
-
-        throw new UnauthorizedException('Invalid refresh');
+        // A rotated token replayed outside the grace window is a theft
+        // signal. Report it instead of revoking here: throwing inside this
+        // callback rolls the transaction back, which would undo the revoke.
+        return {
+          reused: reused
+            ? { userId: reused.userId, clientId: reused.clientId }
+            : null,
+        };
       }
 
       const { sessionId, refreshToken, refreshExpiresAt } =
@@ -201,6 +198,19 @@ export class SessionService {
         refreshExpiresAt,
       };
     });
+
+    if ('reused' in result) {
+      // Revoke every session for the user and client.
+      if (result.reused) {
+        await this.revokeAllForUserClient(
+          result.reused.userId,
+          result.reused.clientId,
+        );
+      }
+      throw new UnauthorizedException('Invalid refresh');
+    }
+
+    return result;
   }
 
   /**
@@ -342,25 +352,6 @@ export class SessionService {
       },
       orderBy: (t, { desc }) => [desc(t.createdAt)],
     });
-  }
-
-  private async revokeAllForUserClientInTx(
-    tx: Db,
-    userId: string,
-    clientId: string,
-  ) {
-    const now = new Date();
-    await tx
-      .update(schema.sessionsTable)
-      .set({ revokedAt: now })
-      .where(
-        and(
-          eq(schema.sessionsTable.userId, userId),
-          eq(schema.sessionsTable.clientId, clientId),
-          isNull(schema.sessionsTable.revokedAt),
-          gt(schema.sessionsTable.expiresAt, now),
-        ),
-      );
   }
 
   /**
