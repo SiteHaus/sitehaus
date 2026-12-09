@@ -126,9 +126,12 @@ export class SessionService {
       // than independently rotating the same row (which would otherwise mint
       // two live sessions from one token, or trip reuse detection on the
       // loser).
+      // The marker lets reuse detection below tell a rotated session apart
+      // from one revoked by logout, "sign out others", a device revoke or a
+      // password change: only a rotated token coming back means theft.
       const [claimed] = await tx
         .update(schema.sessionsTable)
-        .set({ revokedAt: new Date() })
+        .set({ revokedAt: new Date(), meta: { revokedBy: 'rotation' } })
         .where(
           and(
             eq(schema.sessionsTable.refreshHash, hash),
@@ -156,11 +159,12 @@ export class SessionService {
         }
 
         const reused = await tx.query.sessionsTable.findFirst({
-          where: (t, { eq: _eq, and, isNotNull: _isNotNull }) =>
+          where: (t, { eq: _eq, and, isNotNull: _isNotNull, sql: _sql }) =>
             and(
               _eq(t.refreshHash, hash),
               _eq(t.clientId, input.clientId),
               _isNotNull(t.revokedAt),
+              _sql`${t.meta}->>'revokedBy' = 'rotation'`,
             ),
         });
 

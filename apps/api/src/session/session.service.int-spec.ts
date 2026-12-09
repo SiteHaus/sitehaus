@@ -173,6 +173,48 @@ describe('SessionService.rotate', () => {
     expect((await sessionRow(otherClient.sessionId))!.revokedAt).toBeNull();
   });
 
+  it("does not treat a token signed out by 'sign out others' as theft", async () => {
+    const { client, user } = await userAndClient();
+    const current = await svc.createSession({
+      userId: user.id,
+      clientId: client.id,
+      ua: UA_A,
+    });
+    const other = await svc.createSession({
+      userId: user.id,
+      clientId: client.id,
+      ua: UA_B,
+    });
+    await svc.revokeAllOthers(user.id, current.sessionId);
+
+    await expect(
+      svc.rotate({ refreshToken: other.refreshToken, clientId: client.id }),
+    ).rejects.toThrow('Invalid refresh');
+
+    expect((await sessionRow(current.sessionId))!.revokedAt).toBeNull();
+  });
+
+  it('does not treat a token from a revoked session as theft', async () => {
+    const { client, user } = await userAndClient();
+    const current = await svc.createSession({
+      userId: user.id,
+      clientId: client.id,
+      ua: UA_A,
+    });
+    const other = await svc.createSession({
+      userId: user.id,
+      clientId: client.id,
+      ua: UA_B,
+    });
+    await svc.revoke(other.sessionId, { clientId: client.id, userId: user.id });
+
+    await expect(
+      svc.rotate({ refreshToken: other.refreshToken, clientId: client.id }),
+    ).rejects.toThrow('Invalid refresh');
+
+    expect((await sessionRow(current.sessionId))!.revokedAt).toBeNull();
+  });
+
   it('rejects an unknown token and changes nothing', async () => {
     const { client, user } = await userAndClient();
     const live = await svc.createSession({
