@@ -10,7 +10,10 @@ beforeAll(async () => {
   t = await createTestApp();
 });
 afterAll(() => t.close());
-beforeEach(() => resetDb(t.db));
+beforeEach(async () => {
+  await resetDb(t.db);
+  t.resetThrottling();
+});
 
 it('uses the test database, not DATABASE_URL from .env', async () => {
   const { rows } = await t.db.execute<{ name: string }>(
