@@ -172,6 +172,9 @@ export class AccountController {
     if (!valid) throw new UnauthorizedException('Invalid password');
 
     await this.users.deleteUser(user.id);
+    // deleteUser only marks the account deleted; end its sessions too, or
+    // existing access tokens and refresh cookies elsewhere keep working.
+    await this.sessions.revokeAllForUser(user.id);
     clearAllRefreshCookies(res, req.cookies as Record<string, string>);
     return res.send();
   }
