@@ -1,7 +1,15 @@
 import { afterAll, beforeEach, describe, expect, it } from "@jest/globals";
 import { verify } from "@node-rs/argon2";
 import { createTestDb, resetDb } from "./db";
-import { createClient, createSession, createUser } from "./factories";
+import { sql } from "@site-haus/db";
+import {
+  assignRole,
+  createClient,
+  createRedirectUri,
+  createRole,
+  createSession,
+  createUser,
+} from "./factories";
 
 const { db, close } = createTestDb();
 
@@ -48,5 +56,37 @@ describe("factories", () => {
     expect(s.deviceId).toBeTruthy();
     expect(s.revokedAt).toBeNull();
     expect(s.expiresAt.getTime()).toBeGreaterThan(Date.now());
+  });
+
+  it("createRole grants its perms to an assigned user", async () => {
+    const client = await createClient(db);
+    const user = await createUser(db);
+    const role = await createRole(db, { clientId: client.id, perms: ["sessions:read"] });
+    await assignRole(db, { userId: user.id, clientId: client.id, roleId: role.id });
+
+    const { rows } = await db.execute<{ perm: string }>(sql`
+      select rp.perm from user_roles ur
+      join role_permissions rp on rp.role_id = ur.role_id
+      where ur.user_id = ${user.id} and ur.client_id = ${client.id}`);
+    expect(rows.map((r) => r.perm)).toEqual(["sessions:read"]);
+  });
+
+  it("createRole works again after resetDb", async () => {
+    const first = await createClient(db);
+    await createRole(db, { clientId: first.id, perms: ["sessions:read"] });
+    await resetDb(db);
+    const second = await createClient(db);
+    await expect(
+      createRole(db, { clientId: second.id, perms: ["sessions:read"] }),
+    ).resolves.toMatchObject({ clientId: second.id });
+  });
+
+  it("createRedirectUri registers a uri for the client", async () => {
+    const client = await createClient(db);
+    await createRedirectUri(db, { clientId: client.id, uri: "https://app.test/cb" });
+    const rows = await db.query.clientRedirectUrisTable.findMany({
+      where: (t, { eq }) => eq(t.clientId, client.id),
+    });
+    expect(rows.map((r) => r.uri)).toEqual(["https://app.test/cb"]);
   });
 });

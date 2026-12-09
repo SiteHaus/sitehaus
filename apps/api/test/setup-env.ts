@@ -12,10 +12,19 @@ Object.assign(process.env, {
   REDIS_URL: testRedisUrl(),
   JWT_SECRET:
     'test-only-jwt-secret-0123456789abcdef0123456789abcdef0123456789ab',
+  // Empty, so a developer's JWT_SECRET_B64URL can't take precedence over JWT_SECRET.
+  JWT_SECRET_B64URL: '',
+  JWT_ALG: 'HS256',
+  ACCESS_TTL_SEC: '900',
+  REFRESH_TTL_SEC: '2592000',
+  COOKIE_SAME_SITE: 'lax',
   IAM_APP_URL: 'http://iam.test',
   DASHBOARD_URL: 'http://dashboard.test',
   COOKIE_DOMAIN: '',
-  EMAIL_ENABLED: 'false',
+  // On, so tests can read the codes the app emails: Resend is replaced by a
+  // recording fake (test/app.ts), so nothing is ever sent.
+  EMAIL_ENABLED: 'true',
+  EMAIL_DEV_REDIRECT: '',
   EMAIL_FROM: 'SiteHaus <noreply@sitehaus.test>',
   RESEND_API_KEY: 're_test_fake',
   STRIPE_SECRET_KEY: 'sk_test_fake',

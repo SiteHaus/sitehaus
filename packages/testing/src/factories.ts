@@ -1,11 +1,18 @@
 import { randomBytes } from "node:crypto";
 import { hash } from "@node-rs/argon2";
 import {
+  clientRedirectUrisTable,
   clientsTable,
   devicesTable,
   passwordCredentialsTable,
+  permissionModulesTable,
+  permissionsCatalogTable,
+  rolePermissionsTable,
+  rolesTable,
   sessionsTable,
+  userRolesTable,
   usersTable,
+  eq,
   type Db,
 } from "@site-haus/db";
 
@@ -24,6 +31,7 @@ const TEST_ARGON2 = { memoryCost: 4096, timeCost: 2, parallelism: 1 };
 export type ClientRow = typeof clientsTable.$inferSelect;
 export type UserRow = typeof usersTable.$inferSelect;
 export type SessionRow = typeof sessionsTable.$inferSelect;
+export type RoleRow = typeof rolesTable.$inferSelect;
 
 export async function createClient(
   db: Db,
@@ -82,4 +90,46 @@ export async function createSession(
     })
     .returning();
   return row!;
+}
+
+// role_permissions references permissions_catalog, which only the seed script
+// fills. Upsert the perms a test needs under the "iam" module, which migration
+// 0004 seeds and resetDb keeps.
+export async function createRole(
+  db: Db,
+  input: { clientId: string; key?: string; perms?: string[]; isDefault?: boolean },
+): Promise<RoleRow> {
+  const n = next();
+  const { clientId, key = `role-${n}`, perms = [], isDefault = false } = input;
+  const [role] = await db
+    .insert(rolesTable)
+    .values({ clientId, key, name: `Role ${n}`, isDefault })
+    .returning();
+  if (perms.length) {
+    const [iam] = await db
+      .select({ id: permissionModulesTable.id })
+      .from(permissionModulesTable)
+      .where(eq(permissionModulesTable.key, "iam"));
+    if (!iam) throw new Error("permission_modules has no iam row; did migration 0004 run?");
+    await db
+      .insert(permissionsCatalogTable)
+      .values(perms.map((perm) => ({ perm, moduleId: iam.id })))
+      .onConflictDoNothing();
+    await db.insert(rolePermissionsTable).values(perms.map((perm) => ({ roleId: role!.id, perm })));
+  }
+  return role!;
+}
+
+export async function assignRole(
+  db: Db,
+  input: { userId: string; clientId: string; roleId: string },
+): Promise<void> {
+  await db.insert(userRolesTable).values(input);
+}
+
+export async function createRedirectUri(
+  db: Db,
+  input: { clientId: string; uri: string },
+): Promise<void> {
+  await db.insert(clientRedirectUrisTable).values(input);
 }

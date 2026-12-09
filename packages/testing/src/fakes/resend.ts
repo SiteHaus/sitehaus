@@ -26,6 +26,12 @@ export class FakeResend {
     return [...this.sent].reverse().find((m) => m.to.includes(address));
   }
 
+  /** The first 6-digit code in the latest message to address (text, else html). */
+  lastCodeTo(address: string): string | undefined {
+    const m = this.lastTo(address);
+    return (m?.text ?? m?.html ?? "").match(/\b\d{6}\b/)?.[0];
+  }
+
   reset(): void {
     this.sent = [];
     this.nextId = 1;

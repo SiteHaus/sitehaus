@@ -39,4 +39,14 @@ describe("FakeResend", () => {
     expect(resend.sent).toEqual([]);
     expect((await resend.emails.send(msg("a@x.test"))).data.id).toBe("fake_1");
   });
+
+  it("lastCodeTo returns the 6-digit code from the latest message to that address", async () => {
+    const resend = new FakeResend();
+    await resend.emails.send({ ...msg("a@x.test"), text: "Your code is 111111." });
+    await resend.emails.send({ ...msg("b@x.test"), text: "Your code is 333333." });
+    await resend.emails.send({ ...msg("a@x.test"), html: "<p>Code: <b>222222</b></p>" });
+
+    expect(resend.lastCodeTo("a@x.test")).toBe("222222");
+    expect(resend.lastCodeTo("c@x.test")).toBeUndefined();
+  });
 });
