@@ -8,6 +8,7 @@
   },
   "scripts": {
     "check-types": "tsc --noEmit",
+    "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js -c jest.unit.config.mjs",
     "test:int": "node --experimental-vm-modules node_modules/jest/bin/jest.js -c jest.config.mjs"
   },
   "dependencies": {
