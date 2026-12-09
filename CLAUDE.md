@@ -65,9 +65,9 @@ Three layers, told apart by file suffix:
 Integration and HTTP tests create their own databases (`sitehaus_test_*`) on the server `TEST_DATABASE_URL` points at, so they never touch your dev data. Shared helpers (test databases, factories, fakes) live in `packages/testing`.
 
 ```bash
-# Point the real-database layers at the Docker Postgres and Redis
+# Point the real-database layers at the Docker Postgres and Redis (neither has a default)
 export TEST_DATABASE_URL=postgresql://postgres:<password>@localhost:5432/postgres
-export TEST_REDIS_URL=redis://localhost:6379
+export TEST_REDIS_URL=redis://localhost:6379/15   # a spare Redis database, not the one dev uses
 
 pnpm test                     # unit tests, every workspace
 pnpm test:int                 # integration tests

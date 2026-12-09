@@ -4,11 +4,12 @@
 // Nest's ConfigModule only fills keys missing from process.env, so these also
 // win over a developer's apps/api/.env.
 import { testDatabaseUrl } from '@site-haus/testing/db';
+import { testRedisUrl } from '@site-haus/testing/env';
 
 Object.assign(process.env, {
   NODE_ENV: 'test',
   DATABASE_URL: testDatabaseUrl(),
-  REDIS_URL: process.env.TEST_REDIS_URL ?? 'redis://localhost:6379',
+  REDIS_URL: testRedisUrl(),
   JWT_SECRET:
     'test-only-jwt-secret-0123456789abcdef0123456789abcdef0123456789ab',
   IAM_APP_URL: 'http://iam.test',
