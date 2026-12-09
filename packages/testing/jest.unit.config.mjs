@@ -5,6 +5,7 @@ import base from "./jest.config.mjs";
 export default {
   ...base,
   roots: ["<rootDir>/src"],
+  coverageDirectory: "<rootDir>/coverage/unit",
   testRegex: "\\.spec\\.ts$",
   globalSetup: undefined,
 };

@@ -54,16 +54,28 @@ pnpm build --filter=api
 
 ### Testing
 
-```bash
-# Run all tests
-pnpm test
+Three layers, told apart by file suffix:
 
-# Run tests in specific app
-cd apps/api && pnpm test           # Run all tests
-cd apps/api && pnpm test:watch     # Watch mode
-cd apps/api && pnpm test:cov       # Coverage
-cd apps/api && pnpm test:e2e       # E2E tests
+| Layer       | Suffix          | Needs              | Script          |
+| ----------- | --------------- | ------------------ | --------------- |
+| Unit        | `*.spec.ts`     | nothing            | `pnpm test`     |
+| Integration | `*.int-spec.ts` | Postgres           | `pnpm test:int` |
+| HTTP        | `*.e2e-spec.ts` | Postgres and Redis | `pnpm test:e2e` |
+
+Integration and HTTP tests create their own databases (`sitehaus_test_*`) on the server `TEST_DATABASE_URL` points at, so they never touch your dev data. Shared helpers (test databases, factories, fakes) live in `packages/testing`.
+
+```bash
+# Point the real-database layers at the Docker Postgres and Redis
+export TEST_DATABASE_URL=postgresql://postgres:<password>@localhost:5432/postgres
+export TEST_REDIS_URL=redis://localhost:6379
+
+pnpm test                     # unit tests, every workspace
+pnpm test:int                 # integration tests
+pnpm test:e2e                 # HTTP tests
+cd apps/api && pnpm test:all  # all three layers for one app
 ```
+
+Unit tests need no services. CI runs all three layers on every PR.
 
 ### Type Checking and Linting
 
@@ -194,7 +206,7 @@ Required environment variables are in `.env.example`. Key variables:
 
 The repository uses GitHub Actions:
 
-- **CI** (`.github/workflows/ci.yml`): Runs type checking on PRs to main
+- **CI** (`.github/workflows/ci.yml`): Runs type checking, lint and build, plus unit, integration and HTTP tests, on PRs to main
 - **CD** (`.github/workflows/cd.yml`): Deployment workflow
 - **Discord Notify** (`.github/workflows/discord_notify.yml`): Notifications
 

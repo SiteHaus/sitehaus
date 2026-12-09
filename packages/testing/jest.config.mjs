@@ -9,6 +9,7 @@ export default {
   extensionsToTreatAsEsm: [".ts"],
   roots: ["<rootDir>/src", "<rootDir>/jest"],
   moduleFileExtensions: ["ts", "js", "mjs", "json"],
+  coverageDirectory: "<rootDir>/coverage/int",
   testRegex: "\\.int-spec\\.(ts|mjs)$",
   globalSetup: "<rootDir>/jest/global-setup.mjs",
   transform: {

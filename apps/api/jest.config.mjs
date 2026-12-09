@@ -2,4 +2,8 @@
 import base from "./jest.base.mjs";
 
 /** @type {import('jest').Config} */
-export default { ...base, testRegex: "\\.spec\\.ts$" };
+export default {
+  ...base,
+  testRegex: "\\.spec\\.ts$",
+  coverageDirectory: "<rootDir>/coverage/unit",
+};

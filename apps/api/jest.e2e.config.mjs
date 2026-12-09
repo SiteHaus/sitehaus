@@ -7,6 +7,7 @@ import base from "./jest.base.mjs";
 export default {
   ...base,
   roots: ["<rootDir>/src", "<rootDir>/test"],
+  coverageDirectory: "<rootDir>/coverage/e2e",
   testRegex: "\\.e2e-spec\\.ts$",
   globalSetup: "<rootDir>/../../packages/testing/jest/global-setup.mjs",
   setupFiles: ["<rootDir>/test/setup-env.ts"],

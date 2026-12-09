@@ -7,6 +7,7 @@ import base from "./jest.base.mjs";
 /** @type {import('jest').Config} */
 export default {
   ...base,
+  coverageDirectory: "<rootDir>/coverage/int",
   testRegex: "\\.int-spec\\.ts$",
   globalSetup: "<rootDir>/../../packages/testing/jest/global-setup.mjs",
   setupFiles: ["<rootDir>/test/setup-env.ts"],
