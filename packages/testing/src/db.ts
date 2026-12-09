@@ -29,12 +29,24 @@ export function createTestDb(): { db: Db; pool: pg.Pool; close(): Promise<void> 
   return { db: createDb(pool), pool, close: () => pool.end() };
 }
 
-/** Empty every table in the public schema, including ones added by future migrations. */
+/**
+ * Tables whose rows are seeded by migrations and that the app needs at runtime.
+ * resetDb leaves these alone. A migration that seeds a new table must add it here.
+ */
+export const SEEDED_TABLES: readonly string[] = ["permission_modules"]; // migration 0004: core "iam" module
+
+/**
+ * Empty every table in the public schema (tables added by future migrations
+ * included), except SEEDED_TABLES. The drizzle schema, which records applied
+ * migrations, is untouched.
+ */
 export async function resetDb(db: Db): Promise<void> {
   const result = await db.execute<{ tablename: string }>(
     sql`select tablename from pg_tables where schemaname = 'public'`,
   );
-  const tables = result.rows.map((r) => `"public"."${r.tablename.replace(/"/g, '""')}"`);
+  const tables = result.rows
+    .filter((r) => !SEEDED_TABLES.includes(r.tablename))
+    .map((r) => `"public"."${r.tablename.replace(/"/g, '""')}"`);
   if (tables.length === 0) return;
   await db.execute(sql.raw(`TRUNCATE ${tables.join(", ")} RESTART IDENTITY CASCADE`));
 }
