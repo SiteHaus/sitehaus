@@ -1,0 +1,30 @@
+{
+  "name": "@site-haus/testing",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./jest/*": "./jest/*"
+  },
+  "scripts": {
+    "check-types": "tsc --noEmit",
+    "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js -c jest.unit.config.mjs",
+    "test:int": "node --experimental-vm-modules node_modules/jest/bin/jest.js -c jest.config.mjs"
+  },
+  "dependencies": {
+    "@node-rs/argon2": "^2.0.2",
+    "@site-haus/db": "workspace:*",
+    "drizzle-orm": "^0.44.4",
+    "pg": "^8.16.3"
+  },
+  "devDependencies": {
+    "@jest/globals": "^29.7.0",
+    "@site-haus/typescript-config": "workspace:*",
+    "@types/jest": "^29.5.14",
+    "@types/node": "^22.15.3",
+    "@types/pg": "^8.15.5",
+    "jest": "^29.7.0",
+    "ts-jest": "^29.2.5",
+    "typescript": "5.8.3"
+  }
+}

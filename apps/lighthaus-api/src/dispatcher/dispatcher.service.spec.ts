@@ -37,6 +37,17 @@ async function build(add: jest.Mock<AsyncFn>, send: jest.Mock<AsyncFn>) {
 }
 
 describe("DispatcherService", () => {
+  let savedEmailEnabled: string | undefined;
+
+  beforeEach(() => {
+    savedEmailEnabled = process.env.EMAIL_ENABLED;
+  });
+
+  afterEach(() => {
+    if (savedEmailEnabled === undefined) delete process.env.EMAIL_ENABLED;
+    else process.env.EMAIL_ENABLED = savedEmailEnabled;
+  });
+
   it("enqueues the job and does not touch Resend when Redis is healthy", async () => {
     const add = jest.fn<AsyncFn>().mockResolvedValue(undefined);
     const send = jest.fn<AsyncFn>();
@@ -49,6 +60,7 @@ describe("DispatcherService", () => {
   });
 
   it("falls back to a direct Resend send to ops when the queue rejects", async () => {
+    process.env.EMAIL_ENABLED = "true";
     const add = jest.fn<AsyncFn>().mockRejectedValue(new Error("redis down"));
     const send = jest.fn<AsyncFn>().mockResolvedValue(undefined);
     const dispatcher = await build(add, send);
@@ -57,5 +69,16 @@ describe("DispatcherService", () => {
 
     expect(send).toHaveBeenCalledTimes(1);
     expect(send.mock.calls[0][0]).toMatchObject({ to: ["ops@x.test"] });
+  });
+
+  it("skips the failsafe send when email is disabled", async () => {
+    process.env.EMAIL_ENABLED = "false";
+    const add = jest.fn<AsyncFn>().mockRejectedValue(new Error("redis down"));
+    const send = jest.fn<AsyncFn>();
+    const dispatcher = await build(add, send);
+
+    await dispatcher.dispatch(job);
+
+    expect(send).not.toHaveBeenCalled();
   });
 });
