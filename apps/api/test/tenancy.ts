@@ -2,7 +2,7 @@
 // admin (role key "admin", the default admin perms) and a member (role key
 // "client", the perms real customers get). Staff are admins of a first-party
 // client, which is what RolesService.isGenuineStaff checks.
-import { type Db } from '@site-haus/db';
+import { schema, type Db } from '@site-haus/db';
 import {
   assignRole,
   createClient,
@@ -11,7 +11,11 @@ import {
   type ClientRow,
   type UserRow,
 } from '@site-haus/testing';
-import { DEFAULT_ROLE_PERMS } from '@site-haus/validation/core/perms';
+import {
+  ALL_PERMISSIONS_WITH_MODULES,
+  DEFAULT_ROLE_PERMS,
+  getModulesForSeed,
+} from '@site-haus/validation/core/perms';
 import { type TestApp } from './app';
 import { bearer } from './auth';
 
@@ -35,6 +39,7 @@ async function userWithRole(
 }
 
 export async function createTenant(db: Db, name?: string): Promise<Tenant> {
+  await seedPermissionCatalog(db);
   const client = await createClient(db, name ? { name } : {});
   const admin = await userWithRole(
     db,
@@ -61,6 +66,7 @@ export async function twoTenants(db: Db): Promise<{ a: Tenant; b: Tenant }> {
 export async function createStaff(
   db: Db,
 ): Promise<{ dashboard: ClientRow; staff: TestUser }> {
+  await seedPermissionCatalog(db);
   const dashboard = await createClient(db, {
     name: 'Dashboard',
     firstParty: true,
@@ -111,4 +117,28 @@ export async function actor(
       return req;
     },
   };
+}
+
+/**
+ * What the seed script does for a real database: every permission module
+ * and the full permission catalog, so ClientsService.create and role perms
+ * see production's reference data. permission_modules survives resetDb;
+ * the catalog does not, so this runs once per test (it is idempotent).
+ */
+export async function seedPermissionCatalog(db: Db): Promise<void> {
+  await db
+    .insert(schema.permissionModulesTable)
+    .values(getModulesForSeed())
+    .onConflictDoNothing({ target: schema.permissionModulesTable.key });
+  const modules = await db.select().from(schema.permissionModulesTable);
+  const byKey = new Map(modules.map((m) => [m.key, m.id]));
+  await db
+    .insert(schema.permissionsCatalogTable)
+    .values(
+      ALL_PERMISSIONS_WITH_MODULES.map((p) => ({
+        perm: p.perm,
+        moduleId: byKey.get(p.module)!,
+      })),
+    )
+    .onConflictDoNothing();
 }
