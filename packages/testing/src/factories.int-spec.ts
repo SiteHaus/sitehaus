@@ -1,13 +1,17 @@
 import { afterAll, beforeEach, describe, expect, it } from "@jest/globals";
 import { verify } from "@node-rs/argon2";
+import { createHash } from "node:crypto";
 import { createTestDb, resetDb } from "./db";
 import { sql } from "@site-haus/db";
 import {
   assignRole,
   createClient,
+  createInvite,
+  createProject,
   createRedirectUri,
   createRole,
   createSession,
+  createTicket,
   createUser,
 } from "./factories";
 
@@ -88,5 +92,25 @@ describe("factories", () => {
       where: (t, { eq }) => eq(t.clientId, client.id),
     });
     expect(rows.map((r) => r.uri)).toEqual(["https://app.test/cb"]);
+  });
+
+  it("createInvite stores a hash, not the code", async () => {
+    const client = await createClient(db);
+    const { invite, code } = await createInvite(db, {
+      clientId: client.id,
+      email: "New@Test.Local",
+    });
+    expect(invite.codeHash).toBe(createHash("sha256").update(code).digest("base64url"));
+    expect(invite.codeHash).not.toBe(code);
+    expect(invite.email).toBe("new@test.local");
+  });
+
+  it("createTicket links to its project", async () => {
+    const client = await createClient(db);
+    const user = await createUser(db);
+    const project = await createProject(db, { clientId: client.id });
+    const ticket = await createTicket(db, { projectId: project.id, authorId: user.id });
+    expect(ticket.projectId).toBe(project.id);
+    expect(project.clientId).toBe(client.id);
   });
 });

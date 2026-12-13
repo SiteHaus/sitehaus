@@ -2,12 +2,13 @@ import { type INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { ThrottlerStorage, ThrottlerStorageService } from '@nestjs/throttler';
 import { type Db } from '@site-haus/db';
-import { FakeResend } from '@site-haus/testing';
+import { FakeResend, FakeStorage } from '@site-haus/testing';
 import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { DRIZZLE } from '../src/db/tokens';
 import { RESEND } from '../src/email/email.tokens';
+import { StorageService } from '../src/storage/storage.service';
 
 // Rate-limit counters live in memory for the life of the app, and every
 // supertest request comes from the same IP, so without a reset a test file
@@ -34,6 +35,7 @@ export type TestApp = {
   http: ReturnType<typeof request>;
   db: Db;
   resend: FakeResend;
+  storage: FakeStorage;
   /** Clear rate-limit counters; call in beforeEach. */
   resetThrottling(): void;
   close(): Promise<void>;
@@ -44,10 +46,13 @@ export type TestApp = {
 // rate-limit counters that tests can reset.
 export async function createTestApp(): Promise<TestApp> {
   const resend = new FakeResend();
+  const storage = new FakeStorage();
   const throttling = new ResettableThrottlerStorage();
   const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
     .overrideProvider(RESEND)
     .useValue(resend)
+    .overrideProvider(StorageService)
+    .useValue(storage)
     .overrideProvider(ThrottlerStorage)
     .useValue(throttling)
     .compile();
@@ -61,6 +66,7 @@ export async function createTestApp(): Promise<TestApp> {
     http: request(app.getHttpServer()),
     db: app.get<Db>(DRIZZLE),
     resend,
+    storage,
     resetThrottling: () => throttling.reset(),
     close: () => app.close(),
   };
