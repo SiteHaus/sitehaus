@@ -5,7 +5,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, eq, ne, schema, type Db } from '@site-haus/db';
+import { and, eq, inArray, ne, schema, type Db } from '@site-haus/db';
 import { AuditService } from 'src/audit/audit.service';
 import { DRIZZLE } from 'src/db/tokens';
 import { ModulesService } from 'src/modules/modules.service';
@@ -113,6 +113,39 @@ export class RolesService {
    * apart. See the incident ledger entry dated around the fix for the
    * cross-tenant project/asset/billing exposure this closes.
    */
+  /**
+   * Whether userId may assign, invite to, create, delete or make default the
+   * given roles (or a new role with the given key) in clientId. The admin
+   * role of a first-party client makes its holder staff (isGenuineStaff), so
+   * only staff may touch it; every other role is unrestricted here.
+   */
+  async staffRoleAllowed(
+    userId: string,
+    clientId: string,
+    target: { roleIds?: string[]; key?: string },
+  ): Promise<boolean> {
+    const client = await this.db.query.clientsTable.findFirst({
+      where: eq(schema.clientsTable.id, clientId),
+      columns: { firstParty: true },
+    });
+    if (!client?.firstParty) return true;
+
+    let touchesStaffRole = target.key === 'admin';
+    if (!touchesStaffRole && target.roleIds?.length) {
+      const staffRole = await this.db.query.rolesTable.findFirst({
+        where: and(
+          eq(schema.rolesTable.clientId, clientId),
+          eq(schema.rolesTable.key, 'admin'),
+          inArray(schema.rolesTable.id, target.roleIds),
+        ),
+        columns: { id: true },
+      });
+      touchesStaffRole = !!staffRole;
+    }
+
+    return !touchesStaffRole || this.isGenuineStaff(userId);
+  }
+
   async isGenuineStaff(userId: string): Promise<boolean> {
     const rows = await this.db
       .select({ roleId: schema.userRolesTable.roleId })

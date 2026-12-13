@@ -27,12 +27,7 @@ import {
 export class RolesController {
   constructor(private readonly roles: RolesService) {}
 
-  /**
-   * Role management must not hand out more than the caller holds in this
-   * client (the same rule invites follow): otherwise roles:assign or
-   * roles:manage alone is a path to every permission, and on a first-party
-   * client to staff.
-   */
+  /** Role management may only hand out permissions the caller holds in this client, as invites do. */
   private async assertHolds(
     userId: string,
     clientId: string,
@@ -45,6 +40,16 @@ export class RolesController {
           'Cannot grant permissions you do not hold',
         );
       }
+    }
+  }
+
+  private async assertStaffRoleAllowed(
+    userId: string,
+    clientId: string,
+    target: { roleIds?: string[]; key?: string },
+  ) {
+    if (!(await this.roles.staffRoleAllowed(userId, clientId, target))) {
+      throw new ForbiddenException('Only staff can grant staff access');
     }
   }
 
@@ -62,6 +67,9 @@ export class RolesController {
     @Body() body: unknown,
   ) {
     const parsed = createRoleSchema.parse(body);
+    await this.assertStaffRoleAllowed(req.user!.userId, req.client!.id, {
+      key: parsed.key,
+    });
     const role = await this.roles.createRole(
       {
         clientId: req.client!.id,
@@ -86,6 +94,9 @@ export class RolesController {
   ) {
     const parsed = updateRoleSchema.parse(body);
     if (parsed.isDefault === true) {
+      await this.assertStaffRoleAllowed(req.user!.userId, req.client!.id, {
+        roleIds: [roleId],
+      });
       // The default role is what invitees and first-party sign-ups get.
       const rolePerms = await this.roles.getRolePerms(roleId, req.client!.id);
       await this.assertHolds(req.user!.userId, req.client!.id, rolePerms);
@@ -105,6 +116,9 @@ export class RolesController {
     @Req() req: AuthedRequest & { client?: { id: string } },
     @Param('roleId') roleId: string,
   ) {
+    await this.assertStaffRoleAllowed(req.user!.userId, req.client!.id, {
+      roleIds: [roleId],
+    });
     await this.roles.deleteRole(roleId, req.client!.id, {
       userId: req.user!.userId,
       ip: req.ip,
@@ -173,6 +187,9 @@ export class RolesController {
       throw new BadRequestException('Role does not belong to this client');
     }
     await this.assertHolds(req.user!.userId, req.client!.id, granted);
+    await this.assertStaffRoleAllowed(req.user!.userId, req.client!.id, {
+      roleIds: [roleId],
+    });
     const res = await this.roles.assignRoleToUser(
       userId,
       req.client!.id,

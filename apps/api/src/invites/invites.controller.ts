@@ -83,6 +83,14 @@ export class InvitesController {
         'Cannot invite with permissions you do not hold',
       );
     }
+    const staffOk = await this.roles.staffRoleAllowed(
+      req.user!.userId,
+      req.client.id,
+      { roleIds: grantedRoleIds },
+    );
+    if (!staffOk) {
+      throw new ForbiddenException('Only staff can grant staff access');
+    }
 
     const { inviteId, code, expiresAt } = await this.invites.create(
       {

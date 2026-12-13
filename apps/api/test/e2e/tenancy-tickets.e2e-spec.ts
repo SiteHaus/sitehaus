@@ -148,3 +148,27 @@ describe('a client-role member', () => {
     expect((await ticketRow(id))!.title).toBe('Broken link');
   });
 });
+
+describe('assigning tickets (SIT-325)', () => {
+  it("a tenant admin cannot assign their ticket to another tenant's user", async () => {
+    const { a, b, aProject, admin } = await setup();
+    const mine = await createTicket(t.db, {
+      projectId: aProject.id,
+      authorId: a.member.id,
+    });
+    const as = { tenant: a.client };
+
+    const outsider = await admin
+      .call('patch', `/tickets/${mine.id}/assign`, as)
+      .send({ assigneeId: b.member.id });
+    expect(outsider.status).toBeGreaterThanOrEqual(400);
+    expect(outsider.status).toBeLessThan(500);
+    expect((await ticketRow(mine.id))!.assigneeId).toBeNull();
+
+    const member = await admin
+      .call('patch', `/tickets/${mine.id}/assign`, as)
+      .send({ assigneeId: a.member.id });
+    expect(member.status).toBe(200);
+    expect((await ticketRow(mine.id))!.assigneeId).toBe(a.member.id);
+  });
+});

@@ -14,6 +14,7 @@ import {
   resetDb,
   type ClientRow,
 } from '@site-haus/testing';
+import { DEFAULT_ROLE_PERMS } from '@site-haus/validation/core/perms';
 import { createTestApp, type TestApp } from '../app';
 import { actor, createStaff, twoTenants, type Tenant } from '../tenancy';
 
@@ -194,5 +195,115 @@ describe('handing out permissions you do not hold', () => {
       .send({ perms: ['projects:read', 'roles:read'] });
     expect(replace.status).toBe(204);
     expect(await permsOf(reader.id)).toEqual(['projects:read', 'roles:read']);
+  });
+});
+
+describe('the admin role on a first-party client', () => {
+  // Holds every permission admin carries, but is not staff.
+  async function developer(dashboard: ClientRow) {
+    const user = await createUser(t.db);
+    const role = await createRole(t.db, {
+      clientId: dashboard.id,
+      key: 'developer',
+      perms: DEFAULT_ROLE_PERMS.admin,
+    });
+    await assignRole(t.db, {
+      userId: user.id,
+      clientId: dashboard.id,
+      roleId: role.id,
+    });
+    return { user, me: await actor(t, user, dashboard) };
+  }
+
+  it('only staff can assign it', async () => {
+    const { dashboard, staff } = await createStaff(t.db);
+    const { user, me } = await developer(dashboard);
+    const adminRole = await roleByKey(dashboard.id, 'admin');
+
+    expect(
+      (await me.call('post', `/roles/users/${user.id}/roles/${adminRole.id}`))
+        .status,
+    ).toBe(403);
+    expect(await rolesOf(user.id, dashboard.id)).not.toContain(adminRole.id);
+
+    const asStaff = await actor(t, staff, dashboard);
+    expect(
+      (
+        await asStaff.call(
+          'post',
+          `/roles/users/${user.id}/roles/${adminRole.id}`,
+        )
+      ).status,
+    ).toBe(204);
+    expect(await rolesOf(user.id, dashboard.id)).toContain(adminRole.id);
+  });
+
+  it('only staff can make it the default', async () => {
+    const { dashboard } = await createStaff(t.db);
+    const { me } = await developer(dashboard);
+    const adminRole = await roleByKey(dashboard.id, 'admin');
+
+    expect(
+      (
+        await me
+          .call('patch', `/roles/${adminRole.id}`)
+          .send({ isDefault: true })
+      ).status,
+    ).toBe(403);
+    expect((await roleByKey(dashboard.id, 'admin')).isDefault).toBe(false);
+  });
+
+  it('only staff can delete it or create a role with its key', async () => {
+    const { dashboard } = await createStaff(t.db);
+    const { me } = await developer(dashboard);
+    const adminRole = await roleByKey(dashboard.id, 'admin');
+
+    expect((await me.call('delete', `/roles/${adminRole.id}`)).status).toBe(
+      403,
+    );
+    expect(await roleByKey(dashboard.id, 'admin')).toBeDefined();
+
+    await t.db
+      .delete(schema.rolesTable)
+      .where(eq(schema.rolesTable.id, adminRole.id));
+    expect(
+      (await me.call('post', '/roles').send({ key: 'admin', name: 'Admin' }))
+        .status,
+    ).toBe(403);
+    expect(
+      await t.db.query.rolesTable.findFirst({
+        where: (r, { and, eq: e }) =>
+          and(e(r.clientId, dashboard.id), e(r.key, 'admin')),
+      }),
+    ).toBeUndefined();
+  });
+
+  it('only staff can invite someone into it', async () => {
+    const { dashboard } = await createStaff(t.db);
+    const { me } = await developer(dashboard);
+    const adminRole = await roleByKey(dashboard.id, 'admin');
+
+    const res = await me
+      .call('post', '/invites')
+      .send({ email: 'new@test.local', roleIds: [adminRole.id] });
+
+    expect(res.status).toBe(403);
+    expect(await t.db.query.invitesTable.findMany()).toEqual([]);
+  });
+
+  it("a tenant's own admin role is unaffected: its admin can assign it", async () => {
+    const { dashboard } = await createStaff(t.db);
+    const { a } = await twoTenants(t.db);
+    const admin = await actor(t, a.admin, dashboard);
+    const adminRole = await roleByKey(a.client.id, 'admin');
+
+    const res = await admin.call(
+      'post',
+      `/roles/users/${a.member.id}/roles/${adminRole.id}`,
+      { tenant: a.client },
+    );
+
+    expect(res.status).toBe(204);
+    expect(await rolesOf(a.member.id, a.client.id)).toContain(adminRole.id);
   });
 });
