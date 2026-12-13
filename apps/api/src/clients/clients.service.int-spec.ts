@@ -18,6 +18,7 @@ import { DEFAULT_ROLE_PERMS } from '@site-haus/validation/core/perms';
 import { type TestingModule } from '@nestjs/testing';
 import { createTenantModule } from '../../test/int-module';
 import { createTenant, seedPermissionCatalog } from '../../test/tenancy';
+import { createClientSchema } from '@site-haus/validation/forms/client';
 import { ClientsService } from './clients.service';
 
 const { db, close } = createTestDb();
@@ -37,11 +38,13 @@ beforeEach(async () => {
   await seedPermissionCatalog(db);
 });
 
-const input = (key: string) => ({
-  key,
-  name: `Client ${key}`,
-  audience: `${key}.test`,
-});
+// Built the way the controller builds it, so schema defaults are filled in.
+const input = (key: string) =>
+  createClientSchema.parse({
+    key,
+    name: `Client ${key}`,
+    audience: `${key}.test`,
+  });
 
 const permsOf = async (roleId: string) =>
   new Set(
