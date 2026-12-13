@@ -1,8 +1,10 @@
 import {
+  BadRequestException,
   Body,
   ConflictException,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   HttpCode,
   HttpStatus,
@@ -24,6 +26,27 @@ import {
 @Controller('roles')
 export class RolesController {
   constructor(private readonly roles: RolesService) {}
+
+  /**
+   * Role management must not hand out more than the caller holds in this
+   * client (the same rule invites follow): otherwise roles:assign or
+   * roles:manage alone is a path to every permission, and on a first-party
+   * client to staff.
+   */
+  private async assertHolds(
+    userId: string,
+    clientId: string,
+    perms: Iterable<string>,
+  ) {
+    const held = await this.roles.permsForUserClient(userId, clientId);
+    for (const p of perms) {
+      if (!held.has(p)) {
+        throw new ForbiddenException(
+          'Cannot grant permissions you do not hold',
+        );
+      }
+    }
+  }
 
   @RequirePerms('roles:read')
   @Get()
@@ -62,6 +85,11 @@ export class RolesController {
     @Body() body: unknown,
   ) {
     const parsed = updateRoleSchema.parse(body);
+    if (parsed.isDefault === true) {
+      // The default role is what invitees and first-party sign-ups get.
+      const rolePerms = await this.roles.getRolePerms(roleId, req.client!.id);
+      await this.assertHolds(req.user!.userId, req.client!.id, rolePerms);
+    }
     const perms = await this.roles.updateRole(roleId, req.client!.id, parsed, {
       userId: req.user!.userId,
       ip: req.ip,
@@ -103,6 +131,15 @@ export class RolesController {
     @Body() body: unknown,
   ) {
     const { perms } = replaceRolePermsSchema.parse(body);
+    // Only additions need covering: removing a permission grants nothing.
+    const current = new Set(
+      await this.roles.getRolePerms(roleId, req.client!.id),
+    );
+    await this.assertHolds(
+      req.user!.userId,
+      req.client!.id,
+      perms.filter((p) => !current.has(p)),
+    );
     await this.roles.replaceRolePerms(roleId, req.client!.id, perms, {
       userId: req.user!.userId,
       ip: req.ip,
@@ -131,6 +168,11 @@ export class RolesController {
     @Param('userId') userId: string,
     @Param('roleId') roleId: string,
   ) {
+    const granted = await this.roles.permsForRoles([roleId], req.client!.id);
+    if (!granted) {
+      throw new BadRequestException('Role does not belong to this client');
+    }
+    await this.assertHolds(req.user!.userId, req.client!.id, granted);
     const res = await this.roles.assignRoleToUser(
       userId,
       req.client!.id,
