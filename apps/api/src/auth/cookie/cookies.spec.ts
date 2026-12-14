@@ -5,6 +5,7 @@ import {
   clearRefreshCookie,
   findAnyRefreshCookie,
   getRefreshCookieName,
+  setRefreshCookie,
 } from './cookies';
 
 function mockRes() {
@@ -79,5 +80,50 @@ describe('clearAllRefreshCookies', () => {
       'sh_refresh_dashboard',
       'sh_refresh_iam',
     ]);
+  });
+});
+
+describe('setRefreshCookie', () => {
+  const OLD_SAME_SITE = process.env.COOKIE_SAME_SITE;
+  afterEach(() => {
+    if (OLD_SAME_SITE === undefined) delete process.env.COOKIE_SAME_SITE;
+    else process.env.COOKIE_SAME_SITE = OLD_SAME_SITE;
+  });
+
+  function cookieRes() {
+    return { cookie: jest.fn() } as unknown as Response & {
+      cookie: jest.Mock;
+    };
+  }
+
+  it('sets an HttpOnly cookie on Path=/ under the per-client name, with the expiry', () => {
+    process.env.COOKIE_SAME_SITE = 'lax';
+    const res = cookieRes();
+    const expires = new Date('2030-01-01T00:00:00Z');
+
+    setRefreshCookie(res, 'tok', expires, 'iam');
+
+    expect(res.cookie).toHaveBeenCalledWith(
+      'sh_refresh_iam',
+      'tok',
+      expect.objectContaining({ httpOnly: true, path: '/', expires }),
+    );
+  });
+
+  it('takes SameSite from COOKIE_SAME_SITE', () => {
+    process.env.COOKIE_SAME_SITE = 'strict';
+    const res = cookieRes();
+    setRefreshCookie(res, 'tok', new Date(), 'iam');
+    expect(res.cookie.mock.calls[0]![2]).toMatchObject({ sameSite: 'strict' });
+  });
+
+  it('forces Secure when SameSite is none', () => {
+    process.env.COOKIE_SAME_SITE = 'none';
+    const res = cookieRes();
+    setRefreshCookie(res, 'tok', new Date(), 'iam');
+    expect(res.cookie.mock.calls[0]![2]).toMatchObject({
+      sameSite: 'none',
+      secure: true,
+    });
   });
 });

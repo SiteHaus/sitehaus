@@ -29,4 +29,22 @@ describe('CryptoService', () => {
     expect(c.safeEqual('abcd', 'abce')).toBe(false);
     expect(c.safeEqual('abcd', 'abc')).toBe(false);
   });
+
+  it('encrypt then decrypt round-trips', () => {
+    expect(c.decrypt(c.encrypt('JBSWY3DPEHPK3PXP'))).toBe('JBSWY3DPEHPK3PXP');
+  });
+
+  it('encrypt uses a fresh IV each call', () => {
+    expect(c.encrypt('same')).not.toBe(c.encrypt('same'));
+  });
+
+  it('decrypt throws on a tampered ciphertext', () => {
+    const [iv, tag, body] = c.encrypt('secret value').split(':');
+    const flipped = (body![0] === 'A' ? 'B' : 'A') + body!.slice(1);
+    expect(() => c.decrypt(`${iv}:${tag}:${flipped}`)).toThrow();
+  });
+
+  it('generateCode returns six digits, zero-padded', () => {
+    for (let i = 0; i < 100; i++) expect(c.generateCode()).toMatch(/^\d{6}$/);
+  });
 });
