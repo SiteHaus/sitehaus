@@ -145,17 +145,18 @@ describe('AuthService.login', () => {
     const client = await createClient(db);
     const user = await createUser(db);
 
-    const wrongPassword = auth.login(
-      { email: user.email, password: 'Wrong-Password-1!' },
-      { clientId: client.id },
-    );
-    const unknownEmail = auth.login(
-      { email: 'nobody@test.local', password: user.password },
-      { clientId: client.id },
-    );
-
-    await expect(wrongPassword).rejects.toThrow('Invalid email or password');
-    await expect(unknownEmail).rejects.toThrow('Invalid email or password');
+    await expect(
+      auth.login(
+        { email: user.email, password: 'Wrong-Password-1!' },
+        { clientId: client.id },
+      ),
+    ).rejects.toThrow('Invalid email or password');
+    await expect(
+      auth.login(
+        { email: 'nobody@test.local', password: user.password },
+        { clientId: client.id },
+      ),
+    ).rejects.toThrow('Invalid email or password');
   });
 
   it('refuses a user who is not active', async () => {
