@@ -1,0 +1,8 @@
+version: 2
+updates:
+  # Deploy workflows pin actions to full commit SHAs. Dependabot proposes
+  # updates so the pins don't go stale.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly

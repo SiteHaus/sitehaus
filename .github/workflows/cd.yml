@@ -86,12 +86,12 @@ jobs:
     runs-on: ubuntu-latest
     permissions: {}
     steps:
-      - uses: appleboy/ssh-action@master
+      - uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
         with:
           host: ${{ secrets.SITEHAUS_STAGING_IP }}
           username: deploy
           key: ${{ secrets.VULTR_SSH_KEY }}
-          host_public_key: ${{ secrets.SITEHAUS_STAGING_HOST_KEY }}
+          fingerprint: ${{ secrets.SITEHAUS_STAGING_FINGERPRINT }}
           script: |
             set -euo pipefail
             cd /srv/sitehaus
@@ -187,11 +187,12 @@ jobs:
     runs-on: ubuntu-latest
     permissions: {}
     steps:
-      - uses: appleboy/ssh-action@master
+      - uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
         with:
           host: ${{ secrets.VULTR_IP }}
           username: deploy
           key: ${{ secrets.VULTR_SSH_KEY }}
+          fingerprint: ${{ secrets.SITEHAUS_PROD_FINGERPRINT }}
           script: |
             set -euo pipefail
             cd /srv/sitehaus
