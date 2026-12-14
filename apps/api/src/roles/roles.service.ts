@@ -5,7 +5,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, eq, ne, schema, type Db } from '@site-haus/db';
+import { and, eq, inArray, ne, schema, type Db } from '@site-haus/db';
 import { AuditService } from 'src/audit/audit.service';
 import { DRIZZLE } from 'src/db/tokens';
 import { ModulesService } from 'src/modules/modules.service';
@@ -113,6 +113,39 @@ export class RolesService {
    * apart. See the incident ledger entry dated around the fix for the
    * cross-tenant project/asset/billing exposure this closes.
    */
+  /**
+   * Whether userId may assign, invite to, create, delete or make default the
+   * given roles (or a new role with the given key) in clientId. The admin
+   * role of a first-party client makes its holder staff (isGenuineStaff), so
+   * only staff may touch it; every other role is unrestricted here.
+   */
+  async staffRoleAllowed(
+    userId: string,
+    clientId: string,
+    target: { roleIds?: string[]; key?: string },
+  ): Promise<boolean> {
+    const client = await this.db.query.clientsTable.findFirst({
+      where: eq(schema.clientsTable.id, clientId),
+      columns: { firstParty: true },
+    });
+    if (!client?.firstParty) return true;
+
+    let touchesStaffRole = target.key === 'admin';
+    if (!touchesStaffRole && target.roleIds?.length) {
+      const staffRole = await this.db.query.rolesTable.findFirst({
+        where: and(
+          eq(schema.rolesTable.clientId, clientId),
+          eq(schema.rolesTable.key, 'admin'),
+          inArray(schema.rolesTable.id, target.roleIds),
+        ),
+        columns: { id: true },
+      });
+      touchesStaffRole = !!staffRole;
+    }
+
+    return !touchesStaffRole || this.isGenuineStaff(userId);
+  }
+
   async isGenuineStaff(userId: string): Promise<boolean> {
     const rows = await this.db
       .select({ roleId: schema.userRolesTable.roleId })
@@ -163,6 +196,16 @@ export class RolesService {
     ctx?: { userId?: string; ip?: string; ua?: string },
   ) {
     return this.db.transaction(async (tx) => {
+      // One default role per client (roles_one_default_per_client): clear the
+      // current default before inserting a new one, or the insert conflicts.
+      // A key conflict below rolls this back with the transaction.
+      if (input.isDefault) {
+        await tx
+          .update(schema.rolesTable)
+          .set({ isDefault: false })
+          .where(eq(schema.rolesTable.clientId, input.clientId));
+      }
+
       const [role] = await tx
         .insert(schema.rolesTable)
         .values({
@@ -177,18 +220,6 @@ export class RolesService {
 
       if (!role)
         throw new ConflictException('Role key already exists for this client');
-
-      if (role.isDefault) {
-        await tx
-          .update(schema.rolesTable)
-          .set({ isDefault: false })
-          .where(
-            and(
-              eq(schema.rolesTable.clientId, input.clientId),
-              ne(schema.rolesTable.id, role.id),
-            ),
-          );
-      }
 
       await this.audit.log({
         clientId: input.clientId,
@@ -219,16 +250,7 @@ export class RolesService {
 
       if (!role) throw new NotFoundException('Role not found');
 
-      const [updated] = await tx
-        .update(schema.rolesTable)
-        .set({
-          name: patch.name ?? role.name,
-          description: patch.description ?? role.description,
-          isDefault: patch.isDefault ?? role.isDefault,
-        })
-        .where(eq(schema.rolesTable.id, roleId))
-        .returning();
-
+      // Clear the current default first: one default role per client.
       if (patch.isDefault === true) {
         await tx
           .update(schema.rolesTable)
@@ -240,6 +262,16 @@ export class RolesService {
             ),
           );
       }
+
+      const [updated] = await tx
+        .update(schema.rolesTable)
+        .set({
+          name: patch.name ?? role.name,
+          description: patch.description ?? role.description,
+          isDefault: patch.isDefault ?? role.isDefault,
+        })
+        .where(eq(schema.rolesTable.id, roleId))
+        .returning();
 
       await this.audit.log({
         clientId,

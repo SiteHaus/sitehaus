@@ -372,6 +372,19 @@ export class TicketsService {
         columns: { id: true },
       });
       if (!user) return { error: 'Assignee not found' };
+
+      // Outside staff, the assignee must belong to the ticket's client. The
+      // same error as an unknown id, so this doesn't reveal other tenants' users.
+      if (!isFirstParty) {
+        const membership = await this.db.query.userRolesTable.findFirst({
+          where: and(
+            eq(schema.userRolesTable.userId, assigneeId),
+            eq(schema.userRolesTable.clientId, existing.project.clientId),
+          ),
+          columns: { userId: true },
+        });
+        if (!membership) return { error: 'Assignee not found' };
+      }
     }
 
     const [ticket] = await this.db

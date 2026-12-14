@@ -1,7 +1,17 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { hash } from "@node-rs/argon2";
 import {
+  assetsTable,
+  businessProfilesTable,
   clientRedirectUrisTable,
+  commentsTable,
+  designDocumentsTable,
+  inviteRolesTable,
+  invitesTable,
+  milestonesTable,
+  projectsTable,
+  ticketAttachmentsTable,
+  ticketsTable,
   clientsTable,
   devicesTable,
   passwordCredentialsTable,
@@ -132,4 +142,168 @@ export async function createRedirectUri(
   input: { clientId: string; uri: string },
 ): Promise<void> {
   await db.insert(clientRedirectUrisTable).values(input);
+}
+
+export type ProjectRow = typeof projectsTable.$inferSelect;
+export type MilestoneRow = typeof milestonesTable.$inferSelect;
+export type TicketRow = typeof ticketsTable.$inferSelect;
+export type TicketAttachmentRow = typeof ticketAttachmentsTable.$inferSelect;
+export type CommentRow = typeof commentsTable.$inferSelect;
+export type InviteRow = typeof invitesTable.$inferSelect;
+export type BusinessProfileRow = typeof businessProfilesTable.$inferSelect;
+export type DesignDocumentRow = typeof designDocumentsTable.$inferSelect;
+export type AssetRow = typeof assetsTable.$inferSelect;
+
+export async function createProject(
+  db: Db,
+  input: { clientId: string; userId?: string; status?: ProjectRow["status"]; name?: string },
+): Promise<ProjectRow> {
+  const n = next();
+  const [row] = await db
+    .insert(projectsTable)
+    .values({ name: `Project ${n}`, ...input })
+    .returning();
+  return row!;
+}
+
+export async function createMilestone(
+  db: Db,
+  input: { projectId: string; status?: MilestoneRow["status"]; sortOrder?: number; name?: string },
+): Promise<MilestoneRow> {
+  const n = next();
+  const [row] = await db
+    .insert(milestonesTable)
+    .values({ name: `Milestone ${n}`, ...input })
+    .returning();
+  return row!;
+}
+
+export async function createTicket(
+  db: Db,
+  input: {
+    projectId: string;
+    authorId: string;
+    status?: TicketRow["status"];
+    assigneeId?: string;
+  },
+): Promise<TicketRow> {
+  const n = next();
+  const [row] = await db
+    .insert(ticketsTable)
+    .values({ title: `Ticket ${n}`, number: n, ...input })
+    .returning();
+  return row!;
+}
+
+export async function createTicketAttachment(
+  db: Db,
+  input: { ticketId: string; uploadedBy: string; storageKey?: string },
+): Promise<TicketAttachmentRow> {
+  const n = next();
+  const [row] = await db
+    .insert(ticketAttachmentsTable)
+    .values({
+      fileName: `file-${n}.txt`,
+      fileType: "text/plain",
+      fileSize: 5,
+      storageKey: `tickets/${input.ticketId}/file-${n}.txt`,
+      ...input,
+    })
+    .returning();
+  return row!;
+}
+
+export async function createComment(
+  db: Db,
+  input: {
+    targetType: CommentRow["targetType"];
+    targetId: string;
+    authorId: string;
+    isInternal?: boolean;
+    parentId?: string;
+    body?: string;
+  },
+): Promise<CommentRow> {
+  const n = next();
+  const [row] = await db
+    .insert(commentsTable)
+    .values({ body: `Comment ${n}`, ...input })
+    .returning();
+  return row!;
+}
+
+/** The code is returned once; the row stores its sha256 like InvitesService does. */
+export async function createInvite(
+  db: Db,
+  input: {
+    clientId: string;
+    email: string;
+    invitedBy?: string;
+    roleIds?: string[];
+    expiresAt?: Date;
+  },
+): Promise<{ invite: InviteRow; code: string }> {
+  const { roleIds = [], expiresAt = new Date(Date.now() + 7 * DAY_MS), ...rest } = input;
+  const code = randomBytes(24).toString("base64url");
+  const [invite] = await db
+    .insert(invitesTable)
+    .values({
+      ...rest,
+      email: rest.email.trim().toLowerCase(),
+      codeHash: createHash("sha256").update(code).digest("base64url"),
+      expiresAt,
+    })
+    .returning();
+  if (roleIds.length) {
+    await db
+      .insert(inviteRolesTable)
+      .values(roleIds.map((roleId) => ({ inviteId: invite!.id, roleId })));
+  }
+  return { invite: invite!, code };
+}
+
+export async function createBusinessProfile(
+  db: Db,
+  input: { clientId: string; businessName?: string },
+): Promise<BusinessProfileRow> {
+  const n = next();
+  const [row] = await db
+    .insert(businessProfilesTable)
+    .values({ businessName: `Business ${n}`, ...input })
+    .returning();
+  return row!;
+}
+
+export async function createDesignDocument(
+  db: Db,
+  input: {
+    projectId: string;
+    createdBy: string;
+    status?: DesignDocumentRow["status"];
+    content?: string;
+  },
+): Promise<DesignDocumentRow> {
+  const [row] = await db
+    .insert(designDocumentsTable)
+    .values({ content: "# Design", ...input })
+    .returning();
+  return row!;
+}
+
+export async function createAsset(
+  db: Db,
+  input: { projectId: string; uploadedBy: string; storageKey?: string },
+): Promise<AssetRow> {
+  const n = next();
+  const [row] = await db
+    .insert(assetsTable)
+    .values({
+      fileName: `asset-${n}.png`,
+      fileType: "image/png",
+      fileSize: 5,
+      storageKey: `projects/${input.projectId}/asset-${n}.png`,
+      ...input,
+    })
+    .returning();
+  return row!;
 }
